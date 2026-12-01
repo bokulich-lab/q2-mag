@@ -19,6 +19,7 @@ from q2_types.per_sample_sequences import (
     ContigSequencesDirFmt,
     MultiMAGSequencesDirFmt,
 )
+from qiime2 import Artifact
 from qiime2.plugin.testing import TestPluginBase
 from skbio.io import FormatIdentificationWarning
 
@@ -27,6 +28,7 @@ from ..utils import (
     EXTERNAL_CMD_WARNING,
     _align_samples_before_binning,
     _construct_param,
+    _get_binning_workflow,
     _get_sample_ids,
     _get_separator,
     _process_common_input_params,
@@ -201,6 +203,86 @@ class TestUtils(TestPluginBase):
             "--m",
         ]
         self.assertSetEqual(set(observed), set(expected))
+
+    def test_get_binning_workflow_single_sample(self):
+        contigs = Artifact.import_data(
+            "SampleData[Contigs]", self.get_data_path("contigs")
+        )
+        maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('contigs', 'sorted')]",
+            self.get_data_path("pooled-maps/colon-separator"),
+        )
+
+        obs = _get_binning_workflow(contigs, maps)
+
+        self.assertEqual(obs, "single-sample")
+
+    def test_get_binning_workflow_coassembly(self):
+        contigs = Artifact.import_data(
+            "FeatureData[Contig % Properties('coassembled')]",
+            self.get_data_path("coassembled-contigs"),
+        )
+        maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'coassembled')]",
+            self.get_data_path("coassembled-maps"),
+        )
+
+        obs = _get_binning_workflow(contigs, maps)
+
+        self.assertEqual(obs, "co-assembly")
+
+    def test_get_binning_workflow_multi_sample(self):
+        contigs = Artifact.import_data(
+            "FeatureData[Contig % Properties('pooled')]",
+            self.get_data_path("pooled-contigs/colon-separator"),
+        )
+        maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'pooled')]",
+            self.get_data_path("pooled-maps/colon-separator"),
+        )
+
+        obs = _get_binning_workflow(contigs, maps)
+
+        self.assertEqual(obs, "multi-sample")
+
+    def test_get_binning_workflow_coassembly_invalid_maps(self):
+        contigs = Artifact.import_data(
+            "FeatureData[Contig % Properties('coassembled')]",
+            self.get_data_path("coassembled-contigs"),
+        )
+        maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('sorted')]",
+            self.get_data_path("coassembled-maps"),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "provided co-assembled contigs.*Expected maps of the type"
+        ):
+            _get_binning_workflow(contigs, maps)
+
+    def test_get_binning_workflow_multi_sample_invalid_maps(self):
+        contigs = Artifact.import_data(
+            "FeatureData[Contig % Properties('pooled')]",
+            self.get_data_path("pooled-contigs/colon-separator"),
+        )
+        maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('sorted')]",
+            self.get_data_path("pooled-maps/colon-separator"),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "provided pooled contigs.*Expected maps of the type"
+        ):
+            _get_binning_workflow(contigs, maps)
+
+    def test_get_binning_workflow_unsupported_contigs(self):
+        contigs = Artifact.import_data(
+            "FeatureData[Sequence]",
+            self.get_data_path("sequences/dna-sequences.fasta"),
+        )
+
+        with self.assertRaises(NotImplementedError):
+            _get_binning_workflow(contigs, None)
 
     def test_align_samples_before_binning_pairs_by_id(self):
         with (

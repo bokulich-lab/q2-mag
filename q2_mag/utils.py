@@ -12,14 +12,17 @@ from typing import List, Union
 import pandas as pd
 import skbio
 from q2_assembly._action_params import ALLOWED_SEPARATORS
-from q2_types.feature_data import DNASequencesDirectoryFormat
-
-from q2_types.feature_data_mag import MAGSequencesDirFmt
+from q2_types.feature_data import DNASequencesDirectoryFormat, FeatureData
+from q2_types.feature_data_mag import Contig, MAGSequencesDirFmt
 from q2_types.per_sample_sequences import (
+    AlignmentMap,
     BAMDirFmt,
     ContigSequencesDirFmt,
+    Contigs,
     MultiMAGSequencesDirFmt,
 )
+from q2_types.sample_data import SampleData
+from rachis.core.type import Properties
 
 EXTERNAL_CMD_WARNING = (
     "Running external command line application(s). "
@@ -168,6 +171,34 @@ def _get_sample_ids(
         samples_found.add(header.split(separator, 1)[0])
 
     return (samples_found, separator)
+
+
+def _get_binning_workflow(contigs, alignment_maps) -> str:
+    """Select a binning workflow and validate the alignment map type."""
+    if contigs.type <= SampleData[Contigs]:
+        return "single-sample"
+
+    if contigs.type <= FeatureData[Contig % Properties("coassembled")]:
+        contig_property = "coassembled"
+        contig_description = "co-assembled"
+        workflow = "co-assembly"
+    elif contigs.type <= FeatureData[Contig % Properties("pooled")]:
+        contig_property = "pooled"
+        contig_description = "pooled"
+        workflow = "multi-sample"
+    else:
+        raise NotImplementedError()
+
+    expected_maps_type = SampleData[
+        AlignmentMap % Properties("contigs", "sorted", contig_property)
+    ]
+    if not alignment_maps.type <= expected_maps_type:
+        raise ValueError(
+            f"You provided {contig_description} contigs but alignment maps of the type "
+            f"{alignment_maps.type}. Expected maps of the type {expected_maps_type}"
+        )
+
+    return workflow
 
 
 def _align_samples_before_binning(

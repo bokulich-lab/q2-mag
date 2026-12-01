@@ -13,24 +13,17 @@ import tempfile
 from uuid import uuid4
 
 from q2_types.per_sample_sequences import (
-    Contigs,
-)
-from q2_types.sample_data import SampleData
-from q2_types.feature_data import FeatureData
-from q2_types.feature_data_mag import Contig
-from q2_types.per_sample_sequences import (
-    AlignmentMap,
     BAMDirFmt,
     ContigSequencesDirFmt,
     MultiFASTADirectoryFormat,
 )
 from qiime2.util import duplicate
-from rachis.core.type import Properties
 
 from q2_mag.metabat2.metabat2 import _generate_contig_map
 from q2_mag.semibin2.utils import _process_semibin2_arg
 from q2_mag.utils import (
     _align_samples_before_binning,
+    _get_binning_workflow,
     _process_common_input_params,
     run_command,
 )
@@ -216,34 +209,7 @@ def bin_contigs_semibin2(
         if key not in {"ctx", "contigs", "alignment_maps", "num_partitions"}
     }
 
-    if contigs.type <= SampleData[Contigs]:
-        binning_workflow = "single-sample"
-    elif contigs.type <= FeatureData[Contig % Properties("coassembled")]:
-        if (
-            not alignment_maps.type
-            <= SampleData[AlignmentMap % Properties("contigs", "sorted", "coassembled")]
-        ):
-            raise ValueError(
-                "You provided pooled contigs but alignment maps of the type "
-                f"{alignment_maps.type}. Expected maps of the type "
-                "SampleData[AlignmentMap % Properties('contigs', 'sorted', "
-                "coassembled)]"
-            )
-        binning_workflow = "co-assembly"
-    elif contigs.type <= FeatureData[Contig % Properties("pooled")]:
-        if (
-            not alignment_maps.type
-            <= SampleData[AlignmentMap % Properties("contigs", "sorted", "pooled")]
-        ):
-            raise ValueError(
-                "You provided co-assembled contigs but alignment maps of the type "
-                f"{alignment_maps.type}. Expected maps of the type "
-                "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'pooled')]"
-            )
-        binning_workflow = "multi-sample"
-    else:
-        raise NotImplementedError()
-
+    binning_workflow = _get_binning_workflow(contigs, alignment_maps)
     bin_contigs = ctx.get_action("mag", "_bin_contigs_semibin2")
 
     if binning_workflow == "single-sample":

@@ -416,56 +416,6 @@ class TestSemibin2(TestPluginBase):
             ("collated_mags", collated_contig_map, "unbinned_contigs"), obs
         )
 
-    def test_bin_contigs_semibin2_coassembly_invalid_maps(self):
-        self.package = "q2_mag.tests"
-        contigs = Artifact.import_data(
-            "FeatureData[Contig % Properties('coassembled')]",
-            self.get_data_path("coassembled-contigs"),
-        )
-        alignment_maps = Artifact.import_data(
-            "SampleData[AlignmentMap % Properties('sorted')]",
-            self.get_data_path("coassembled-maps"),
-        )
-
-        with self.assertRaisesRegex(ValueError, "Expected maps of the type"):
-            bin_contigs_semibin2(
-                ctx=None,
-                contigs=contigs,
-                alignment_maps=alignment_maps,
-            )
-
-    def test_bin_contigs_semibin2_multi_sample_invalid_maps(self):
-        self.package = "q2_mag.tests"
-        contigs = Artifact.import_data(
-            "FeatureData[Contig % Properties('pooled')]",
-            self.get_data_path("pooled-contigs/colon-separator"),
-        )
-        alignment_maps = Artifact.import_data(
-            "SampleData[AlignmentMap % Properties('sorted')]",
-            self.get_data_path("pooled-maps/colon-separator"),
-        )
-
-        with self.assertRaisesRegex(ValueError, "Expected maps of the type"):
-            bin_contigs_semibin2(
-                ctx=None,
-                contigs=contigs,
-                alignment_maps=alignment_maps,
-            )
-
-    def test_bin_contigs_semibin2_unsupported_contigs(self):
-        self.package = "q2_mag.tests"
-        contigs = Artifact.import_data(
-            "FeatureData[Sequence]",
-            self.get_data_path("sequences/dna-sequences.fasta"),
-        )
-
-        with self.assertRaises(NotImplementedError):
-            bin_contigs_semibin2(
-                ctx=None,
-                contigs=contigs,
-                alignment_maps=None,
-            )
-
     @patch("q2_mag.semibin2.semibin2._bin_partition_contigs_semibin2")
     @patch("q2_mag.semibin2.semibin2._process_common_input_params")
     def test_bin_contigs_semibin2_multi_sample_no_environment(self, p1, p2):
