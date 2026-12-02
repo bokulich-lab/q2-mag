@@ -99,11 +99,11 @@ T_contigs_in, T_mags_out, T_unbinned_out = TypeMap(
         ),
         FeatureData[Contig % Properties("pooled")]: (
             SampleData[MAGs % Properties("pooled")],
-            SampleData[Contigs],
+            FeatureData[Contig % Properties("pooled")],
         ),
         FeatureData[Contig % Properties("coassembled")]: (
             FeatureData[MAG % Properties("coassembled")],
-            FeatureData[Contig],
+            FeatureData[Contig % Properties("coassembled")],
         ),
     }
 )
