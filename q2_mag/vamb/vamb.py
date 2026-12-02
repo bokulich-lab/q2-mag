@@ -21,6 +21,7 @@ from q2_types.per_sample_sequences import (
 from q2_mag.metabat2.metabat2 import _generate_contig_map
 from q2_mag.utils import (
     _align_samples_before_binning,
+    _get_binning_workflow,
     _process_common_input_params,
     run_command,
 )
@@ -71,9 +72,8 @@ def _run_vamb(
 
 
 def _process_sample(
-    samp_name, samp_props, binner, multi_split, common_args, result_loc, taxonomy
+    samp_name, samp_props, binner, binsplit_separator, common_args, result_loc, taxonomy
 ):
-    binsplit_separator = "C" if multi_split else ""
 
     with tempfile.TemporaryDirectory() as tmp:
         output_dp = _run_vamb(
@@ -253,11 +253,11 @@ def _bin_contigs_vamb(
     contigs: ContigSequencesDirFmt,
     alignment_maps: BAMDirFmt,
     taxonomy: pd.DataFrame | None,
-    multi_split: bool,
+    binning_workflow: str,
     common_args: list,
 ) -> (MultiFASTADirectoryFormat, dict):
-    sample_set, _ = _align_samples_before_binning(
-        contigs, alignment_maps, "single-sample"
+    sample_set, separator = _align_samples_before_binning(
+        contigs, alignment_maps, binning_workflow
     )
     _assert_reference_integrity(sample_set, "contigs", "map")
 
@@ -269,7 +269,7 @@ def _bin_contigs_vamb(
     bins = MultiFASTADirectoryFormat()
     for samp, props in sample_set.items():
         _process_sample(
-            samp, props, binner, multi_split, common_args, str(bins), taxonomy
+            samp, props, binner, separator, common_args, str(bins), taxonomy
         )
 
     if not glob.glob(os.path.join(str(bins), "*/*.fa")):
@@ -287,14 +287,13 @@ def bin_contigs_vamb(
     alignment_maps: BAMDirFmt,
     taxid_map: dict = None,
     taxonomy: pd.DataFrame = None,
-    # multi_split: bool = False,
     min_contig_len: int = 2000,
     minfasta: int = 100000,
     no_predictor: bool = False,
     threads: int = 8,
     seed: int | None = None,
 ) -> (MultiFASTADirectoryFormat, dict):
-    multi_split = False  # Placeholder until multi split is supported
+    binning_workflow = _get_binning_workflow(contigs, alignment_maps)
 
     if taxid_map is not None and taxonomy is None:
         raise ValueError(
@@ -312,12 +311,12 @@ def bin_contigs_vamb(
         )
 
     ignore_args = [
-        "contigs",
         "alignment_maps",
+        "binning_workflow",
+        "contigs",
+        "ignore_args",
         "taxid_map",
         "taxonomy",
-        "multi_split",
-        "ignore_args",
     ]
     if (taxid_map is None) and (taxonomy is None):
         ignore_args.append("no_predictor")
@@ -335,6 +334,6 @@ def bin_contigs_vamb(
         contigs=contigs,
         alignment_maps=alignment_maps,
         taxonomy=taxonomy,
-        multi_split=multi_split,
+        binning_workflow=binning_workflow,
         common_args=common_args,
     )

@@ -552,7 +552,6 @@ plugin.methods.register_function(
         "taxonomy": FeatureData[Taxonomy],
     },
     parameters={
-        # "multi_split": Bool,
         "min_contig_len": Int % Range(1, None),
         "minfasta": Int % Range(1, None),
         "threads": Int % Range(1, None),
@@ -570,14 +569,6 @@ plugin.methods.register_function(
         "taxonomy": "Mapping between taxonomic IDs and full taxonomy strings.",
     },
     parameter_descriptions={
-        # "multi_split": (
-        #     "When set, contigs from multiple samples are pooled together and "
-        #     "analyzed jointly before binning. After binning, the bins are split "
-        #     "back into sample-specific bins. This may improve genome recovery, "
-        #     "but requires more computational resources. One binning study suggests "
-        #     "that the benefits of multi-sample binning declines when using >20 "
-        #     "samples or <10 samples (Kim et al., 2026)."
-        # ),
         "min_contig_len": "Ignore contigs shorter than this value (bp).",
         "minfasta": (
             "Output all bins with a total size (sum of contig lengths) greater than "
