@@ -381,7 +381,7 @@ class TestSemibin2(TestPluginBase):
         worker_params = {
             "training_type": None,
             "orf_finder": "fast-naive",
-            "environment": "global",
+            "environment": None,
             "engine": "auto",
             "sequencing_type": "short_read",
             "minfasta_kbs": 100,
@@ -417,27 +417,32 @@ class TestSemibin2(TestPluginBase):
         )
 
     @patch("q2_mag.semibin2.semibin2._bin_partition_contigs_semibin2")
-    @patch("q2_mag.semibin2.semibin2._process_common_input_params")
-    def test_bin_contigs_semibin2_multi_sample_no_environment(self, p1, p2):
+    def test_bin_contigs_semibin2_training_without_environment(self, p1):
         contigs = ContigSequencesDirFmt(self.get_data_path("contigs"), mode="r")
         alignment_maps = BAMDirFmt(self.get_data_path("maps"), mode="r")
-        p1.return_value = ["--epochs", "15"]
 
-        _bin_contigs_semibin2(
-            contigs=contigs,
-            alignment_maps=alignment_maps,
-            binning_workflow="multi-sample",
-            environment="global",
-        )
-
-        p1.assert_called_once()
-        self.assertNotIn("environment", p1.call_args.kwargs["params"])
-        p2.assert_called_once_with(
-            contigs=contigs,
-            alignment_maps=alignment_maps,
-            binning_workflow="multi-sample",
-            common_args=["--epochs", "15"],
-        )
+        for workflow in ("multi-sample", "co-assembly"):
+            for training_type, expected_flags in (
+                (None, set()),
+                ("self", {"--self-supervised"}),
+                ("semi", {"--semi-supervised"}),
+            ):
+                with self.subTest(workflow=workflow, training_type=training_type):
+                    p1.reset_mock()
+                    _bin_contigs_semibin2(
+                        contigs=contigs,
+                        alignment_maps=alignment_maps,
+                        binning_workflow=workflow,
+                        environment="global",
+                        training_type=training_type,
+                    )
+                    p1.assert_called_once()
+                    args = p1.call_args.kwargs["common_args"]
+                    self.assertNotIn("--environment", args)
+                    self.assertEqual(
+                        set(args) & {"--self-supervised", "--semi-supervised"},
+                        expected_flags,
+                    )
 
     @patch("q2_mag.semibin2.semibin2.MultiFASTADirectoryFormat")
     @patch("q2_mag.semibin2.semibin2._process_sample")
@@ -524,7 +529,7 @@ class TestSemibin2(TestPluginBase):
             "multi-sample",
             training_type=None,
             orf_finder="fast-naive",
-            environment="global",
+            environment=None,
             engine="auto",
             sequencing_type="short_read",
             minfasta_kbs=200,
@@ -629,7 +634,7 @@ class TestSemibin2(TestPluginBase):
             "co-assembly",
             training_type=None,
             orf_finder="fast-naive",
-            environment="global",
+            environment=None,
             engine="auto",
             sequencing_type="short_read",
             minfasta_kbs=200,

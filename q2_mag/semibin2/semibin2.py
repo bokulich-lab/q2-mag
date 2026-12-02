@@ -143,7 +143,7 @@ def _bin_contigs_semibin2(
     binning_workflow: str,
     training_type: str | None = None,
     orf_finder: str = "fast-naive",
-    environment: str = "global",
+    environment: str | None = None,
     engine: str = "auto",
     sequencing_type: str = "short_read",
     minfasta_kbs: int = 100,
@@ -162,11 +162,11 @@ def _bin_contigs_semibin2(
     kwargs = {
         k: v
         for k, v in locals().items()
-        if k not in ["contigs", "alignment_maps", "binning_workflow", "training_type"]
+        if k not in ["contigs", "alignment_maps", "binning_workflow"]
     }
 
-    if binning_workflow == "multi-sample":
-        kwargs.pop("environment")  # Argument unsupported in multi_easy_bin
+    if binning_workflow in ("co-assembly", "multi-sample"):
+        kwargs.pop("environment")  # Argument only supported in single-sample binning
 
     common_args = _process_common_input_params(
         processing_func=_process_semibin2_arg, params=kwargs
@@ -186,7 +186,7 @@ def bin_contigs_semibin2(
     alignment_maps,
     training_type=None,
     orf_finder="fast-naive",
-    environment="global",
+    environment=None,
     engine="auto",
     sequencing_type="short_read",
     minfasta_kbs=100,
