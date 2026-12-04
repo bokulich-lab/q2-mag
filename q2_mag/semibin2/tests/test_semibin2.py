@@ -521,7 +521,7 @@ class TestSemibin2(TestPluginBase):
         p3.return_value = ("unbinned_contigs",)
 
         obs = bin_contigs_semibin2(
-            Context(), contigs, maps, epochs=10, num_partitions=2
+            Context(), contigs, maps, epochs=10, minfasta_kbs=150, num_partitions=2
         )
 
         p1.assert_has_calls(
@@ -539,7 +539,7 @@ class TestSemibin2(TestPluginBase):
             environment=None,
             engine="auto",
             sequencing_type="short_read",
-            minfasta_kbs=200,
+            minfasta_kbs=150,
             no_recluster=False,
             epochs=10,
             batch_size=2048,
@@ -631,7 +631,7 @@ class TestSemibin2(TestPluginBase):
         p3.return_value = ("unbinned_contigs",)
 
         obs = bin_contigs_semibin2(
-            Context(), contigs, maps, epochs=10, num_partitions=2
+            Context(), contigs, maps, epochs=10, minfasta_kbs=150, num_partitions=2
         )
 
         p1.assert_has_calls(
@@ -649,7 +649,7 @@ class TestSemibin2(TestPluginBase):
             environment=None,
             engine="auto",
             sequencing_type="short_read",
-            minfasta_kbs=200,
+            minfasta_kbs=150,
             no_recluster=False,
             epochs=10,
             batch_size=2048,
