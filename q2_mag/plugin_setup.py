@@ -108,12 +108,6 @@ T_contigs_in, T_mags_out, T_unbinned_out = TypeMap(
     }
 )
 
-binning_maps_in = (
-    SampleData[AlignmentMap % Properties("sorted")]
-    | FeatureData[AlignmentMap % Properties("sorted", "contigs", "coassembled")]
-    | FeatureData[AlignmentMap % Properties("sorted", "contigs", "pooled")]
-)
-
 plugin.methods.register_function(
     function=q2_mag.metabat2.bin_contigs_metabat,
     inputs={
@@ -773,7 +767,7 @@ plugin.methods.register_function(
     function=q2_mag.semibin2._bin_contigs_semibin2,
     inputs={
         "contigs": T_contigs_in,
-        "alignment_maps": binning_maps_in,
+        "alignment_maps": SampleData[AlignmentMap % Properties("sorted")],
     },
     parameters={
         **semibin2_params,
@@ -814,7 +808,7 @@ plugin.pipelines.register_function(
     function=q2_mag.semibin2.bin_contigs_semibin2,
     inputs={
         "contigs": T_contigs_in,
-        "alignment_maps": binning_maps_in,
+        "alignment_maps": SampleData[AlignmentMap % Properties("sorted")],
     },
     parameters={**semibin2_params, **partition_params},
     outputs=[
