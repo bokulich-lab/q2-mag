@@ -217,6 +217,20 @@ class TestUtils(TestPluginBase):
 
         self.assertEqual(obs, "single-sample")
 
+    def test_get_binning_workflow_single_sample_rejects_feature_maps(self):
+        contigs = Artifact.import_data(
+            "SampleData[Contigs]", self.get_data_path("contigs")
+        )
+        maps = Artifact.import_data(
+            "FeatureData[AlignmentMap % Properties('sorted', 'contigs', 'pooled')]",
+            self.get_data_path("pooled-maps/colon-separator"),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, r"contigs of type SampleData.*Expected alignment maps of type"
+        ):
+            _get_binning_workflow(contigs, maps)
+
     def test_get_binning_workflow_coassembly(self):
         contigs = Artifact.import_data(
             "FeatureData[Contig % Properties('coassembled')]",
@@ -256,7 +270,7 @@ class TestUtils(TestPluginBase):
         )
 
         with self.assertRaisesRegex(
-            ValueError, "provided co-assembled contigs.*Expected maps of the type"
+            ValueError, "contigs of type .*coassembled.*Expected alignment maps of type"
         ):
             _get_binning_workflow(contigs, maps)
 
@@ -271,7 +285,7 @@ class TestUtils(TestPluginBase):
         )
 
         with self.assertRaisesRegex(
-            ValueError, "provided pooled contigs.*Expected maps of the type"
+            ValueError, "contigs of type .*pooled.*Expected alignment maps of type"
         ):
             _get_binning_workflow(contigs, maps)
 

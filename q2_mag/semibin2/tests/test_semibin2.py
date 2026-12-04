@@ -339,7 +339,10 @@ class TestSemibin2(TestPluginBase):
         contigs = Artifact.import_data(
             "SampleData[Contigs]", self.get_data_path("contigs")
         )
-        alignment_maps = BAMDirFmt(self.get_data_path("maps"), mode="r")
+        alignment_maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('sorted')]",
+            self.get_data_path("maps"),
+        )
         partitions = MagicMock()
         partitions.values.return_value = ["partition1", "partition2"]
 
@@ -497,8 +500,12 @@ class TestSemibin2(TestPluginBase):
             self.get_data_path("pooled-contigs/colon-separator"),
         )
         maps = Artifact.import_data(
-            "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'pooled')]",
+            "FeatureData[AlignmentMap % Properties('contigs', 'sorted', 'pooled')]",
             self.get_data_path("pooled-maps/colon-separator"),
+        )
+        pipeline = self.plugin.pipelines["bin_contigs_semibin2"]
+        self.assertTrue(
+            maps.type <= pipeline.signature.inputs["alignment_maps"].qiime_type
         )
         contig_map = Artifact.import_data(
             "FeatureMap[MAGtoContigs]",
@@ -602,8 +609,13 @@ class TestSemibin2(TestPluginBase):
             self.get_data_path("coassembled-contigs"),
         )
         maps = Artifact.import_data(
-            "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'coassembled')]",
+            "FeatureData[AlignmentMap % "
+            "Properties('contigs', 'sorted', 'coassembled')]",
             self.get_data_path("coassembled-maps"),
+        )
+        pipeline = self.plugin.pipelines["bin_contigs_semibin2"]
+        self.assertTrue(
+            maps.type <= pipeline.signature.inputs["alignment_maps"].qiime_type
         )
         contig_map = Artifact.import_data(
             "FeatureMap[MAGtoContigs]",
@@ -666,7 +678,8 @@ class TestSemibin2(TestPluginBase):
             self.get_data_path("coassembled-contigs"),
         )
         maps = Artifact.import_data(
-            "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'pooled')]",
+            "FeatureData[AlignmentMap % "
+            "Properties('contigs', 'sorted', 'coassembled')]",
             self.get_data_path("coassembled-maps"),
         )
 

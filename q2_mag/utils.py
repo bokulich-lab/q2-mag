@@ -176,26 +176,24 @@ def _get_sample_ids(
 def _get_binning_workflow(contigs, alignment_maps) -> str:
     """Select a binning workflow and validate the alignment map type."""
     if contigs.type <= SampleData[Contigs]:
-        return "single-sample"
-
-    if contigs.type <= FeatureData[Contig % Properties("coassembled")]:
-        contig_property = "coassembled"
-        contig_description = "co-assembled"
-        workflow = "co-assembly"
-    elif contigs.type <= FeatureData[Contig % Properties("pooled")]:
-        contig_property = "pooled"
-        contig_description = "pooled"
-        workflow = "multi-sample"
+        workflow = "single-sample"
+        expected_maps = SampleData[AlignmentMap % Properties("sorted")]
     else:
-        raise NotImplementedError()
+        if contigs.type <= FeatureData[Contig % Properties("coassembled")]:
+            workflow, contig_property = "co-assembly", "coassembled"
+        elif contigs.type <= FeatureData[Contig % Properties("pooled")]:
+            workflow, contig_property = "multi-sample", "pooled"
+        else:
+            raise NotImplementedError()
 
-    expected_maps_type = SampleData[
-        AlignmentMap % Properties("contigs", "sorted", contig_property)
-    ]
-    if not alignment_maps.type <= expected_maps_type:
+        map_type = AlignmentMap % Properties("contigs", "sorted", contig_property)
+        expected_maps = SampleData[map_type] | FeatureData[map_type]
+
+    if not alignment_maps.type <= expected_maps:
         raise ValueError(
-            f"You provided {contig_description} contigs but alignment maps of the type "
-            f"{alignment_maps.type}. Expected maps of the type {expected_maps_type}"
+            f"You provided contigs of type {contigs.type} but alignment maps "
+            f"of type {alignment_maps.type}. "
+            f"Expected alignment maps of type {expected_maps}."
         )
 
     return workflow
