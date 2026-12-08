@@ -7,7 +7,6 @@
 # ----------------------------------------------------------------------------
 import io
 import shutil
-import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,7 +20,6 @@ from q2_types.per_sample_sequences import (
 )
 from qiime2 import Artifact
 from qiime2.plugin.testing import TestPluginBase
-from skbio.io import FormatIdentificationWarning
 
 from q2_types.feature_data_mag import MAGSequencesDirFmt
 from ..utils import (
@@ -334,14 +332,14 @@ class TestUtils(TestPluginBase):
                 self.assertEqual(obs, separator)
 
     def test_get_separator_invalid(self):
-        with self.assertRaisesRegex(AssertionError, "! is not a valid separator"):
+        with self.assertRaisesRegex(AssertionError, "'!' is not a valid separator"):
             _get_separator("sample1!contig1", "sample1")
 
     def test_get_separator_header_too_short(self):
         with self.assertRaisesRegex(
-            AssertionError, "no separator found in contig header"
+            ValueError, "No separator found in contig header, 'sample1'"
         ):
-            _get_separator("sample", "sample1")
+            _get_separator("sample1", "sample1")
 
     def test_get_sample_ids_pooled(self):
         for directory, separator in (
@@ -373,9 +371,7 @@ class TestUtils(TestPluginBase):
             (Path(contigs_path) / "sample1_contigs.fasta").touch()
             contigs = ContigSequencesDirFmt(contigs_path, mode="r")
 
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", FormatIdentificationWarning)
-                obs, obs_separator = _get_sample_ids(contigs, ["sample1"])
+            obs, obs_separator = _get_sample_ids(contigs, ["sample1"])
 
         self.assertSetEqual(obs, set())
         self.assertEqual(obs_separator, "")
@@ -387,8 +383,8 @@ class TestUtils(TestPluginBase):
 
         with self.assertRaisesRegex(
             ValueError,
-            r"The first contig header, sample1:contig1, does not match any "
-            r"alignment-map sample\. Expected sample names: sample3, sample4\.",
+            r"The first contig header, 'sample1:contig1', does not match any of the "
+            r"expected samples: 'sample3', 'sample4'.",
         ):
             _get_sample_ids(contigs, ["sample3", "sample4"])
 
