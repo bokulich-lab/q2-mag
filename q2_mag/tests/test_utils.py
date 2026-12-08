@@ -335,6 +335,13 @@ class TestUtils(TestPluginBase):
         with self.assertRaisesRegex(AssertionError, "'!' is not a valid separator"):
             _get_separator("sample1!contig1", "sample1")
 
+    def test_get_separator_header_has_wrong_sample_id(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Contig header, 'sample2:contig1', must start with sample ID, 'sample1'\.",
+        ):
+            _get_separator("sample2:contig1", "sample1")
+
     def test_get_separator_header_too_short(self):
         with self.assertRaisesRegex(
             ValueError, "No separator found in contig header, 'sample1'"
@@ -375,6 +382,14 @@ class TestUtils(TestPluginBase):
 
         self.assertSetEqual(obs, set())
         self.assertEqual(obs_separator, "")
+
+    def test_get_sample_ids_multiple_fasta_files(self):
+        contigs = ContigSequencesDirFmt(self.get_data_path("contigs"), mode="r")
+
+        with self.assertRaisesRegex(
+            ValueError, r"Expected exactly one FASTA file, but found 2\."
+        ):
+            _get_sample_ids(contigs, ["sample1", "sample2"])
 
     def test_get_sample_ids_unmatched_first_header(self):
         contigs = ContigSequencesDirFmt(
