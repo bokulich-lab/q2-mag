@@ -363,6 +363,16 @@ class TestUtils(TestPluginBase):
                 self.assertSetEqual(obs, {"sample1", "sample2"})
                 self.assertEqual(obs_separator, separator)
 
+    def test_get_sample_ids_with_underscores(self):
+        contigs = ContigSequencesDirFmt(
+            self.get_data_path("pooled-contigs/sample-id-underscores"), mode="r"
+        )
+
+        obs, separator = _get_sample_ids(contigs, ["sample_1", "sample_10"])
+
+        self.assertSetEqual(obs, {"sample_1", "sample_10"})
+        self.assertEqual(separator, ":")
+
     def test_get_sample_ids_coassembled(self):
         contigs = ContigSequencesDirFmt(
             self.get_data_path("coassembled-contigs"), mode="r"
