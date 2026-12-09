@@ -7,18 +7,23 @@
 # ----------------------------------------------------------------------------
 import os
 import subprocess
+from itertools import chain
 from typing import List, Union
 
 import pandas as pd
 import skbio
-from q2_types.feature_data import DNASequencesDirectoryFormat
-
-from q2_types.feature_data_mag import MAGSequencesDirFmt
+from q2_assembly._action_params import ALLOWED_SEPARATORS
+from q2_types.feature_data import DNASequencesDirectoryFormat, FeatureData
+from q2_types.feature_data_mag import Contig, MAGSequencesDirFmt
 from q2_types.per_sample_sequences import (
+    AlignmentMap,
     BAMDirFmt,
     ContigSequencesDirFmt,
+    Contigs,
     MultiMAGSequencesDirFmt,
 )
+from q2_types.sample_data import SampleData
+from rachis.core.type import Properties
 
 EXTERNAL_CMD_WARNING = (
     "Running external command line application(s). "
@@ -86,29 +91,180 @@ def colorify(string: str):
     return "%s%s%s" % ("\033[1;32m", string, "\033[0m")
 
 
+def _get_separator(
+    header_id: str,
+    sample_id: str,
+) -> str:
+    """Extract the separator separating the sample ID from the rest of the header. The
+    separator is a single character following the sample ID:
+
+        <sample_id><separator><contig_id>
+
+    Args:
+        header_id (str): Full header ID.
+        sample_id (str): Sample ID. Must be a subset of the full header ID.
+
+    Raises:
+        ValueError: If the provided header does not start with ``sample_id``, if no
+            separator follows the sample ID or if the extracted character is not a valid
+            separator.
+
+    Returns:
+        str: The separator character following the sample ID.
+    """
+    if not header_id.startswith(sample_id):
+        raise ValueError(
+            f"Contig header, {header_id!r}, must start with sample ID, {sample_id!r}."
+        )
+
+    if len(header_id) <= len(sample_id):
+        raise ValueError(f"No separator found in contig header, {header_id!r}.")
+
+    separator = header_id[len(sample_id)]
+
+    if separator not in ALLOWED_SEPARATORS:
+        raise AssertionError(
+            f"{separator!r} is not a valid separator. Must be one of: "
+            f"{", ".join(ALLOWED_SEPARATORS)}"
+        )
+
+    return separator
+
+
+def _get_sample_ids(
+    contigs: ContigSequencesDirFmt, expected_samples: list[str]
+) -> tuple[set[str], str]:
+    """Returns a 2-sized tuple where the first item is a set of sample IDs found within
+    the provided contigs, and the second item is the character separating the sample ID
+    and the contig ID. Exactly 1 FASTA file is expected in the contigs. FASTA headers
+    are expected to use the following format:
+
+        <sample_id><separator><contig_id>
+
+    Args:
+        contigs (ContigSequencesDirFmt): Set of contigs in which the sample IDs are to
+            be found
+        expected_samples (list[str]): List of sample IDs expected in the contig headers
+
+    Raises:
+        ValueError: If the provided set of contigs contain more than FASTA file.
+
+    Returns:
+        tuple[set[str], str]: Set of sample IDs together with the separator found
+    """
+    samples_found = set()
+    separator = ""
+
+    fasta_paths = contigs.sample_dict().values()
+    if len(fasta_paths) != 1:
+        raise ValueError(
+            f"Expected exactly one FASTA file, but found {len(fasta_paths)}."
+        )
+
+    (fasta_fp,) = fasta_paths
+
+    headers = (
+        contig.metadata["id"]
+        for contig in skbio.io.read(fasta_fp, format="fasta", verify=False)
+    )
+    first_header = next(headers, None)
+    if first_header is None:
+        return (samples_found, separator)
+
+    samples_descending = sorted(expected_samples, key=len, reverse=True)
+
+    for sample_id in samples_descending:
+        if first_header.startswith(sample_id):
+            separator = _get_separator(first_header, sample_id)
+            break
+
+    if not separator:
+        raise ValueError(
+            f"The first contig header, {first_header!r}, does not match any of the "
+            f"expected samples: {', '.join(map(repr, expected_samples))}."
+        )
+
+    for header in chain((first_header,), headers):
+        samples_found.add(header.split(separator, 1)[0])
+
+    return (samples_found, separator)
+
+
+def _get_binning_workflow(contigs, alignment_maps) -> str:
+    """Select a binning workflow and validate the alignment map type."""
+    if contigs.type <= SampleData[Contigs]:
+        return "single-sample"
+
+    if contigs.type <= FeatureData[Contig % Properties("coassembled")]:
+        contig_property = "coassembled"
+        contig_description = "co-assembled"
+        workflow = "co-assembly"
+    elif contigs.type <= FeatureData[Contig % Properties("pooled")]:
+        contig_property = "pooled"
+        contig_description = "pooled"
+        workflow = "multi-sample"
+    else:
+        raise NotImplementedError()
+
+    expected_maps_type = SampleData[
+        AlignmentMap % Properties("contigs", "sorted", contig_property)
+    ]
+    if not alignment_maps.type <= expected_maps_type:
+        raise ValueError(
+            f"You provided {contig_description} contigs but alignment maps of the type "
+            f"{alignment_maps.type}. Expected maps of the type {expected_maps_type}"
+        )
+
+    return workflow
+
+
 def _align_samples_before_binning(
     contigs: ContigSequencesDirFmt,
     alignment_maps: BAMDirFmt,
-) -> dict[str, dict[str, str]]:
-    """Validate that sample IDs match and pair each sample's FASTA and BAM paths."""
+    binning_workflow: str,
+) -> tuple[dict[str, dict[str, str | list[str]]], str]:
+    """Pair FASTA paths with BAM path lists and return the sample ID separator."""
+    if binning_workflow not in ("single-sample", "multi-sample", "co-assembly"):
+        raise ValueError(
+            "Binning workflow must be one of single-sample, multi-sample, or "
+            f"co-assembly. You provided: {binning_workflow}."
+        )
+
     contigs_by_sample = contigs.sample_dict()
     maps_by_sample = alignment_maps.file_dict()
-
     fasta_samples = contigs_by_sample.keys()
     bam_samples = maps_by_sample.keys()
+    separator = ""
 
-    if fasta_samples != bam_samples:
+    if binning_workflow == "multi-sample":
+        fasta_samples, separator = _get_sample_ids(contigs, list(bam_samples))
+
+    if binning_workflow != "co-assembly" and fasta_samples != bam_samples:
         raise Exception(
             "Contigs and alignment maps should belong to the same sample set. "
-            f'You provided contigs for samples: {",".join(fasta_samples)} '
-            f'but maps for samples: {",".join(bam_samples)}. Please check '
+            f'You provided contigs for samples: {", ".join(fasta_samples)} '
+            f'but maps for samples: {", ".join(bam_samples)}. Please check '
             "your inputs and try again."
         )
 
-    return {
-        sample: {"contigs": contig_path, "map": maps_by_sample[sample]}
-        for sample, contig_path in contigs_by_sample.items()
-    }
+    if binning_workflow == "single-sample":
+        return (
+            {
+                sample: {"contigs": contig_path, "map": [maps_by_sample[sample]]}
+                for sample, contig_path in contigs_by_sample.items()
+            },
+            separator,
+        )
+
+    return (
+        {
+            "pooled": {
+                "contigs": next(iter(contigs_by_sample.values())),
+                "map": list(maps_by_sample.values()),
+            }
+        },
+        separator,
+    )
 
 
 def get_feature_lengths(
