@@ -252,14 +252,56 @@ def _convert_taxonomy(taxid_map: dict, taxonomy: pd.DataFrame) -> pd.DataFrame:
 def _bin_contigs_vamb(
     contigs: ContigSequencesDirFmt,
     alignment_maps: BAMDirFmt,
-    taxonomy: pd.DataFrame | None,
     binning_workflow: str,
-    common_args: list,
+    taxid_map: dict = None,
+    taxonomy: pd.DataFrame = None,
+    min_contig_len: int = 2000,
+    minfasta: int = 100000,
+    no_predictor: bool = False,
+    threads: int = 8,
+    seed: int | None = None,
 ) -> (MultiFASTADirectoryFormat, dict):
     sample_set, separator = _align_samples_before_binning(
         contigs, alignment_maps, binning_workflow
     )
     _assert_reference_integrity(sample_set, "contigs", "map")
+
+    if taxid_map is not None and taxonomy is None:
+        raise ValueError(
+            "Received `taxid_map`, but no `taxonomy` input. Both `taxid_map` and "
+            "`taxonomy` are required when running TaxVAMB."
+        )
+    elif taxonomy is not None and taxid_map is None:
+        raise ValueError(
+            "Received `taxonomy`, but no `taxid_map` input. Both `taxid_map` and "
+            "`taxonomy` are required when running TaxVAMB."
+        )
+    elif (taxid_map is None) and (taxonomy is None) and (no_predictor is True):
+        raise ValueError(
+            "`--p-no-predictor` flag is set, but no taxonomic information was provided."
+        )
+
+    ignore_args = [
+        "alignment_maps",
+        "binning_workflow",
+        "contigs",
+        "ignore_args",
+        "sample_set",
+        "separator",
+        "taxid_map",
+        "taxonomy",
+    ]
+    if (taxid_map is None) and (taxonomy is None):
+        ignore_args.append("no_predictor")
+
+    kwargs = {k: v for k, v in locals().items() if k not in ignore_args}
+
+    common_args = _process_common_input_params(
+        processing_func=_process_vamb_arg, params=kwargs
+    )
+
+    if (taxid_map is not None) and (taxonomy is not None):
+        taxonomy = _convert_taxonomy(taxid_map=taxid_map, taxonomy=taxonomy)
 
     binner = "default"
     if taxonomy is not None:
@@ -283,57 +325,33 @@ def _bin_contigs_vamb(
 
 
 def bin_contigs_vamb(
-    contigs: ContigSequencesDirFmt,
-    alignment_maps: BAMDirFmt,
-    taxid_map: dict = None,
-    taxonomy: pd.DataFrame = None,
-    min_contig_len: int = 2000,
-    minfasta: int = 100000,
-    no_predictor: bool = False,
-    threads: int = 8,
-    seed: int | None = None,
-) -> (MultiFASTADirectoryFormat, dict):
+    ctx,
+    contigs,
+    alignment_maps,
+    taxid_map=None,
+    taxonomy=None,
+    min_contig_len=2000,
+    minfasta=100000,
+    no_predictor=False,
+    threads=8,
+    seed=None,
+):
+    kwargs = {
+        key: value
+        for key, value in locals().items()
+        if key not in {"ctx", "contigs", "alignment_maps", "taxid_map", "taxonomy"}
+    }
+
     binning_workflow = _get_binning_workflow(contigs, alignment_maps)
+    bin_contigs = ctx.get_action("mag", "_bin_contigs_vamb")
 
-    if taxid_map is not None and taxonomy is None:
-        raise ValueError(
-            "Received `taxid_map`, but no `taxonomy` input. Both `taxid_map` and "
-            "`taxonomy` are required when running TaxVAMB."
-        )
-    elif taxonomy is not None and taxid_map is None:
-        raise ValueError(
-            "Received `taxonomy`, but no `taxid_map` input. Both `taxid_map` and "
-            "`taxonomy` are required when running TaxVAMB."
-        )
-    elif (taxid_map is None) and (taxonomy is None) and (no_predictor is True):
-        raise ValueError(
-            "`--p-no-predictor` flag is set, but no taxonomic information was provided."
-        )
-
-    ignore_args = [
-        "alignment_maps",
-        "binning_workflow",
-        "contigs",
-        "ignore_args",
-        "taxid_map",
-        "taxonomy",
-    ]
-    if (taxid_map is None) and (taxonomy is None):
-        ignore_args.append("no_predictor")
-
-    kwargs = {k: v for k, v in locals().items() if k not in ignore_args}
-
-    common_args = _process_common_input_params(
-        processing_func=_process_vamb_arg, params=kwargs
-    )
-
-    if (taxid_map is not None) and (taxonomy is not None):
-        taxonomy = _convert_taxonomy(taxid_map=taxid_map, taxonomy=taxonomy)
-
-    return _bin_contigs_vamb(
+    mags, contig_map = bin_contigs(
         contigs=contigs,
         alignment_maps=alignment_maps,
+        taxid_map=taxid_map,
         taxonomy=taxonomy,
         binning_workflow=binning_workflow,
-        common_args=common_args,
+        **kwargs,
     )
+
+    return mags, contig_map
