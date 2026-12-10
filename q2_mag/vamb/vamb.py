@@ -92,10 +92,15 @@ def _process_sample(
         # rename using UUID v4
         bin_dest_dir = os.path.join(str(result_loc), samp_name)
         os.makedirs(bin_dest_dir, exist_ok=True)
-        for old_bin in all_bins:
-            new_bin = os.path.join(bin_dest_dir, f"{uuid4()}.fa")
-            shutil.move(old_bin, new_bin)
 
+        for old_bin in all_bins:
+            sample_id = samp_name
+            if binsplit_separator:
+                sample_id = os.path.basename(old_bin).split(binsplit_separator, 1)[0]
+
+            bin_dest_dir = os.path.join(str(result_loc), sample_id)
+            os.makedirs(bin_dest_dir, exist_ok=True)
+            shutil.move(old_bin, os.path.join(bin_dest_dir, f"{uuid4()}.fa"))
     return
 
 
