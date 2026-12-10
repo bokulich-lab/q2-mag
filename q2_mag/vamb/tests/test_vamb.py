@@ -12,7 +12,7 @@ import tempfile
 import pandas as pd
 import unittest
 from pathlib import Path
-from unittest.mock import ANY, call, patch
+from unittest.mock import ANY, call, patch, sentinel
 
 from q2_types.per_sample_sequences import (
     BAMDirFmt,
@@ -20,6 +20,7 @@ from q2_types.per_sample_sequences import (
     MultiFASTADirectoryFormat,
 )
 from rachis.plugin.testing import TestPluginBase
+from rachis.sdk import Artifact, Context
 
 from q2_mag.vamb.vamb import (
     _assert_contigs,
@@ -29,7 +30,6 @@ from q2_mag.vamb.vamb import (
     _convert_taxonomy,
     _process_sample,
     _run_vamb,
-    _process_vamb_arg,
     bin_contigs_vamb,
 )
 
@@ -201,7 +201,7 @@ class TestVAMB(TestPluginBase):
             )
 
             _process_sample(
-                "samp1", fake_props, "default", False, fake_args, fake_loc, None
+                "samp1", fake_props, "default", "", fake_args, fake_loc, None
             )
 
             # find the newly formed bins
@@ -221,26 +221,22 @@ class TestVAMB(TestPluginBase):
                 "default", "samp1", fake_props, ANY, fake_args, "", None
             )
 
-    @patch("q2_mag.vamb.vamb.ContigSequencesDirFmt")
     @patch("q2_mag.vamb.vamb.MultiFASTADirectoryFormat")
     @patch("q2_mag.vamb.vamb._process_sample")
-    def test_bin_contigs_vamb(self, p1, p2, p3):
+    def test_bin_contigs_vamb(self, p1, p2):
         input_contigs = self.get_data_path("contigs")
         input_maps = self.get_data_path("maps")
         contigs = ContigSequencesDirFmt(input_contigs, mode="r")
         maps = BAMDirFmt(input_maps, mode="r")
 
-        args = ["--verbose", "--minfasta", "1000", "-m", "2000"]
+        args = ["-m", "2000", "--minfasta", "1000", "-p", "8"]
 
         mock_bins = MultiFASTADirectoryFormat(self.get_data_path("bins"), "r")
         p2.return_value = mock_bins
 
-        mock_unbinned = ContigSequencesDirFmt(
-            self.get_data_path("contigs/samp1_contigs.fa"), "r"
+        obs_bins, obs_map = _bin_contigs_vamb(
+            contigs, maps, "single-sample", minfasta=1000
         )
-        p3.return_value = mock_unbinned
-
-        obs_bins, obs_map = _bin_contigs_vamb(contigs, maps, None, False, args)
 
         self.assertIsInstance(obs_bins, MultiFASTADirectoryFormat)
         p1.assert_has_calls(
@@ -252,7 +248,7 @@ class TestVAMB(TestPluginBase):
                         "map": [self.get_data_path("/maps/samp1_alignment.bam")],
                     },
                     "default",
-                    False,
+                    "",
                     args,
                     str(mock_bins),
                     None,
@@ -264,7 +260,7 @@ class TestVAMB(TestPluginBase):
                         "map": [self.get_data_path("/maps/samp2_alignment.bam")],
                     },
                     "default",
-                    False,
+                    "",
                     args,
                     str(mock_bins),
                     None,
@@ -298,10 +294,89 @@ class TestVAMB(TestPluginBase):
         ]
         self.assertListEqual(exp_bins, obs_bins)
 
+    @patch("q2_mag.vamb.vamb._run_vamb")
+    def test_bin_contigs_vamb_coassembly(self, p1):
+        self.package = "q2_mag.tests"
+        contigs = ContigSequencesDirFmt()
+        fasta = contigs.path / "pooled.fasta"
+        shutil.copy(self.get_data_path("coassembled-contigs/pooled.fasta"), fasta)
+        maps = BAMDirFmt(self.get_data_path("coassembled-maps"), mode="r")
+
+        with tempfile.TemporaryDirectory() as output:
+            bins_path = Path(output) / "bin" / "bins"
+            bins_path.mkdir(parents=True)
+            shutil.copy(fasta, bins_path / "bin.1.fna")
+            p1.return_value = output
+
+            obs_bins, obs_map = _bin_contigs_vamb(contigs, maps, "co-assembly")
+
+        p1.assert_called_once_with(
+            "default",
+            "pooled",
+            {
+                "contigs": str(fasta),
+                "map": [str(maps.path / f"sample{i}.bam") for i in (1, 2)],
+            },
+            ANY,
+            ["-m", "2000", "--minfasta", "100000", "-p", "8"],
+            "",
+            None,
+        )
+        fasta_files = list(obs_bins.path.glob("*/*.fa"))
+        self.assertEqual(len(fasta_files), 1)
+        self.assertEqual(fasta_files[0].parent.name, "pooled")
+        self.assertDictEqual(
+            obs_map, {fasta_files[0].stem: ["pooled:contig1", "pooled:contig2"]}
+        )
+
+    @patch("q2_mag.vamb.vamb._run_vamb")
+    def test_bin_contigs_vamb_multi_sample(self, p1):
+        self.package = "q2_mag.tests"
+        contigs = ContigSequencesDirFmt()
+        fasta = contigs.path / "pooled_contigs.fa"
+        shutil.copy(
+            self.get_data_path("pooled-contigs/semicolon-separator/pooled_contigs.fa"),
+            fasta,
+        )
+        maps = BAMDirFmt(
+            self.get_data_path("pooled-maps/semicolon-separator"), mode="r"
+        )
+
+        with tempfile.TemporaryDirectory() as output:
+            bins_path = Path(output) / "bin" / "bins"
+            bins_path.mkdir(parents=True)
+            records = fasta.read_text().split(">")[1:]
+            for sample, record in zip(("sample1", "sample2"), records):
+                (bins_path / f"{sample};1.fna").write_text(f">{record}")
+            p1.return_value = output
+
+            obs_bins, obs_map = _bin_contigs_vamb(contigs, maps, "multi-sample")
+
+        p1.assert_called_once_with(
+            "default",
+            "pooled",
+            {
+                "contigs": str(fasta),
+                "map": [str(maps.path / f"sample{i}.bam") for i in (1, 2)],
+            },
+            ANY,
+            ["-m", "2000", "--minfasta", "100000", "-p", "8"],
+            ";",
+            None,
+        )
+        fasta_files = list(obs_bins.path.glob("*/*.fa"))
+        self.assertCountEqual(
+            [fp.parent.name for fp in fasta_files], ["sample1", "sample2"]
+        )
+        self.assertDictEqual(
+            obs_map, {fp.stem: [f"{fp.parent.name};contig1"] for fp in fasta_files}
+        )
+
+    @patch("q2_mag.vamb.vamb._convert_taxonomy")
     @patch("q2_mag.vamb.vamb._assert_contigs")
     @patch("q2_mag.vamb.vamb.MultiFASTADirectoryFormat")
     @patch("q2_mag.vamb.vamb._process_sample")
-    def test_bin_contigs_vamb_with_taxonomy(self, p1, p2, p3):
+    def test_bin_contigs_vamb_with_taxonomy(self, p1, p2, p3, p4):
         input_contigs = self.get_data_path("contigs")
         input_maps = self.get_data_path("maps")
         contigs = ContigSequencesDirFmt(input_contigs, mode="r")
@@ -309,12 +384,21 @@ class TestVAMB(TestPluginBase):
 
         taxonomy_fp = self.get_data_path("/taxonomy/taxonomy.tsv")
         taxonomy_df = pd.read_csv(taxonomy_fp, sep="\t")
-        args = ["--verbose", "--minfasta", "1000", "-m", "2000"]
+        args = ["-m", "2000", "--minfasta", "1000", "--no_predictor", "-p", "8"]
 
         mock_bins = MultiFASTADirectoryFormat(self.get_data_path("bins"), "r")
         p2.return_value = mock_bins
 
-        obs_bins, obs_map = _bin_contigs_vamb(contigs, maps, taxonomy_df, False, args)
+        p4.return_value = taxonomy_df
+        obs_bins, obs_map = _bin_contigs_vamb(
+            contigs,
+            maps,
+            "single-sample",
+            taxid_map=sentinel.taxid_map,
+            taxonomy=sentinel.taxonomy,
+            minfasta=1000,
+            no_predictor=True,
+        )
 
         self.assertIsInstance(obs_bins, MultiFASTADirectoryFormat)
         sample_set = {
@@ -327,6 +411,9 @@ class TestVAMB(TestPluginBase):
                 "map": [self.get_data_path("/maps/samp2_alignment.bam")],
             },
         }
+        p4.assert_called_once_with(
+            taxid_map=sentinel.taxid_map, taxonomy=sentinel.taxonomy
+        )
         p3.assert_called_once_with(taxonomy_df, sample_set, "contigs")
         p1.assert_has_calls(
             [
@@ -334,7 +421,7 @@ class TestVAMB(TestPluginBase):
                     "samp1",
                     sample_set["samp1"],
                     "taxvamb",
-                    False,
+                    "",
                     args,
                     str(mock_bins),
                     taxonomy_df,
@@ -343,7 +430,7 @@ class TestVAMB(TestPluginBase):
                     "samp2",
                     sample_set["samp2"],
                     "taxvamb",
-                    False,
+                    "",
                     args,
                     str(mock_bins),
                     taxonomy_df,
@@ -359,54 +446,64 @@ class TestVAMB(TestPluginBase):
         contigs = ContigSequencesDirFmt(input_contigs, mode="r")
         maps = BAMDirFmt(input_maps, mode="r")
 
-        args = ["--verbose", "--minfasta", "1000", "-m", "2000"]
-
         mock_bins = MultiFASTADirectoryFormat()
         p2.return_value = mock_bins
 
         with self.assertRaisesRegex(ValueError, "No MAGs were formed"):
-            _bin_contigs_vamb(contigs, maps, None, False, args)
+            _bin_contigs_vamb(contigs, maps, "single-sample")
 
     @patch("q2_mag.vamb.vamb._bin_contigs_vamb")
-    @patch("q2_mag.vamb.vamb._process_common_input_params")
-    def test_bin_contigs_vamb_wrapper(self, p1, p2):
-        input_contigs = self.get_data_path("contigs")
-        input_maps = self.get_data_path("maps")
-        contigs = ContigSequencesDirFmt(input_contigs, mode="r")
-        maps = BAMDirFmt(input_maps, mode="r")
+    @patch("rachis.sdk.Context.get_action")
+    def test_bin_contigs_vamb_pipeline(self, p1, p2):
+        input_contigs = ContigSequencesDirFmt()
+        shutil.copy(self.get_data_path("contigs/samp1_contigs.fa"), input_contigs.path)
+        contigs = Artifact.import_data("SampleData[Contigs]", input_contigs)
+        maps = Artifact.import_data(
+            "SampleData[AlignmentMap % Properties('sorted')]",
+            self.get_data_path("maps"),
+        )
+        taxid_map = Artifact.import_data(
+            "FeatureMap[TaxonomyToContigs]",
+            self.get_data_path("taxid-to-contigids-maps/feature_map.json"),
+        )
+        taxonomy = Artifact.import_data(
+            "FeatureData[Taxonomy]",
+            self.get_data_path("taxid-to-full-string-maps/taxonomy.tsv"),
+        )
 
-        p1.return_value = ["--minfasta", "1000", "-m", "2000"]
+        p1.return_value = p2
         p2.return_value = ("bins", {"contigA": "bin1"})
 
         obs_bins = bin_contigs_vamb(
+            ctx=Context(),
             contigs=contigs,
             alignment_maps=maps,
+            taxid_map=taxid_map,
+            taxonomy=taxonomy,
             min_contig_len=1000,
             minfasta=2000,
-            threads=8,
-            seed="12345",
+            threads=2,
+            seed=12345,
         )
-        exp_bins = ("bins", {"contigA": "bin1"})
 
-        p1.assert_called_once_with(
-            processing_func=_process_vamb_arg,
-            params={
-                "min_contig_len": 1000,
-                "minfasta": 2000,
-                "threads": 8,
-                "seed": "12345",
-            },
-        )
+        p1.assert_called_once_with("mag", "_bin_contigs_vamb")
         p2.assert_called_once_with(
             contigs=contigs,
             alignment_maps=maps,
-            taxonomy=None,
-            multi_split=False,
-            common_args=p1.return_value,
+            taxid_map=taxid_map,
+            taxonomy=taxonomy,
+            binning_workflow="single-sample",
+            min_contig_len=1000,
+            minfasta=2000,
+            no_predictor=False,
+            threads=2,
+            seed=12345,
         )
-        self.assertTupleEqual(exp_bins, obs_bins)
+        self.assertTupleEqual(p2.return_value, obs_bins)
 
-    def test_bin_contigs_vamb_wrapper_taxid_map_without_taxonomy(self):
+    def test_bin_contigs_vamb_taxid_map_without_taxonomy(self):
+        contigs = ContigSequencesDirFmt(self.get_data_path("contigs"), mode="r")
+        maps = BAMDirFmt(self.get_data_path("maps"), mode="r")
         taxid_to_contigs_fp = self.get_data_path(
             "/taxid-to-contigids-maps/feature_map.json"
         )
@@ -420,14 +517,16 @@ class TestVAMB(TestPluginBase):
         with self.assertRaisesRegex(
             ValueError, "Received `taxid_map`, but no `taxonomy` input"
         ):
-            bin_contigs_vamb(
-                contigs=None,
-                alignment_maps=None,
+            _bin_contigs_vamb(
+                contigs,
+                maps,
+                "single-sample",
                 taxid_map=taxid_to_contigs_dict,
-                taxonomy=None,
             )
 
-    def test_bin_contigs_vamb_wrapper_taxonomy_without_taxid_map(self):
+    def test_bin_contigs_vamb_taxonomy_without_taxid_map(self):
+        contigs = ContigSequencesDirFmt(self.get_data_path("contigs"), mode="r")
+        maps = BAMDirFmt(self.get_data_path("maps"), mode="r")
         taxid_to_full_string_fp = self.get_data_path(
             "/taxid-to-full-string-maps/taxonomy.tsv"
         )
@@ -439,87 +538,20 @@ class TestVAMB(TestPluginBase):
         with self.assertRaisesRegex(
             ValueError, "Received `taxonomy`, but no `taxid_map` input"
         ):
-            bin_contigs_vamb(
-                contigs=None,
-                alignment_maps=None,
-                taxid_map=None,
+            _bin_contigs_vamb(
+                contigs,
+                maps,
+                "single-sample",
                 taxonomy=taxid_to_full_string_df,
             )
 
-    def test_bin_contigs_vamb_wrapper_no_predictor_without_taxonomic_info(self):
+    def test_bin_contigs_vamb_no_predictor_without_taxonomic_info(self):
+        contigs = ContigSequencesDirFmt(self.get_data_path("contigs"), mode="r")
+        maps = BAMDirFmt(self.get_data_path("maps"), mode="r")
         with self.assertRaisesRegex(
             ValueError, "`--p-no-predictor` flag is set, but no taxonomic information"
         ):
-            bin_contigs_vamb(
-                contigs=None,
-                alignment_maps=None,
-                taxid_map=None,
-                taxonomy=None,
-                no_predictor=True,
-            )
-
-    @patch("q2_mag.vamb.vamb._bin_contigs_vamb")
-    @patch("q2_mag.vamb.vamb._process_common_input_params")
-    @patch("q2_mag.vamb.vamb._convert_taxonomy")
-    def test_bin_contigs_vamb_wrapper_with_taxonomic_information(self, p1, p2, p3):
-        taxid_to_contigs_fp = self.get_data_path(
-            "/taxid-to-contigids-maps/feature_map.json"
-        )
-        taxid_to_contigs_df = pd.read_json(
-            taxid_to_contigs_fp, lines=True, dtype={"name": str}
-        )
-        taxid_to_contigs_dict = taxid_to_contigs_df.set_index("name")[
-            "members"
-        ].to_dict()
-
-        taxid_to_full_string_fp = self.get_data_path(
-            "/taxid-to-full-string-maps/taxonomy.tsv"
-        )
-        taxid_to_full_string_df = pd.read_csv(
-            taxid_to_full_string_fp, sep="\t", index_col="Feature ID"
-        )
-        taxid_to_full_string_df.index = taxid_to_full_string_df.index.astype(str)
-
-        input_contigs = self.get_data_path("contigs")
-        input_maps = self.get_data_path("maps")
-        contigs = ContigSequencesDirFmt(input_contigs, mode="r")
-        maps = BAMDirFmt(input_maps, mode="r")
-
-        p1.return_value = taxid_to_full_string_df
-        p2.return_value = ["--minfasta", "1000"]
-        p3.return_value = ("bins", {"contigA": "bin1"})
-
-        obs_bins = bin_contigs_vamb(
-            contigs=contigs,
-            alignment_maps=maps,
-            taxid_map=taxid_to_contigs_dict,
-            taxonomy=taxid_to_full_string_df,
-        )
-
-        p1.assert_called_once_with(
-            taxid_map=taxid_to_contigs_dict,
-            taxonomy=taxid_to_full_string_df,
-        )
-
-        p2.assert_called_once_with(
-            processing_func=_process_vamb_arg,
-            params={
-                "min_contig_len": 2000,
-                "minfasta": 100000,
-                "threads": 8,
-                "seed": None,
-                "no_predictor": False,
-            },
-        )
-
-        p3.assert_called_once_with(
-            contigs=contigs,
-            alignment_maps=maps,
-            taxonomy=taxid_to_full_string_df,
-            multi_split=False,
-            common_args=p2.return_value,
-        )
-        self.assertTupleEqual(("bins", {"contigA": "bin1"}), obs_bins)
+            _bin_contigs_vamb(contigs, maps, "single-sample", no_predictor=True)
 
     def test_assert_taxids_ok(self):
         taxid_to_contigs_fp = self.get_data_path(
