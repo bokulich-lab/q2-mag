@@ -21,6 +21,7 @@ from q2_types.per_sample_sequences import (
 from q2_mag.metabat2.metabat2 import _generate_contig_map
 from q2_mag.utils import (
     _align_samples_before_binning,
+    _get_binning_workflow,
     _process_common_input_params,
     run_command,
 )
@@ -71,9 +72,8 @@ def _run_vamb(
 
 
 def _process_sample(
-    samp_name, samp_props, binner, multi_split, common_args, result_loc, taxonomy
+    samp_name, samp_props, binner, binsplit_separator, common_args, result_loc, taxonomy
 ):
-    binsplit_separator = "C" if multi_split else ""
 
     with tempfile.TemporaryDirectory() as tmp:
         output_dp = _run_vamb(
@@ -92,10 +92,15 @@ def _process_sample(
         # rename using UUID v4
         bin_dest_dir = os.path.join(str(result_loc), samp_name)
         os.makedirs(bin_dest_dir, exist_ok=True)
-        for old_bin in all_bins:
-            new_bin = os.path.join(bin_dest_dir, f"{uuid4()}.fa")
-            shutil.move(old_bin, new_bin)
 
+        for old_bin in all_bins:
+            sample_id = samp_name
+            if binsplit_separator:
+                sample_id = os.path.basename(old_bin).split(binsplit_separator, 1)[0]
+
+            bin_dest_dir = os.path.join(str(result_loc), sample_id)
+            os.makedirs(bin_dest_dir, exist_ok=True)
+            shutil.move(old_bin, os.path.join(bin_dest_dir, f"{uuid4()}.fa"))
     return
 
 
@@ -252,49 +257,19 @@ def _convert_taxonomy(taxid_map: dict, taxonomy: pd.DataFrame) -> pd.DataFrame:
 def _bin_contigs_vamb(
     contigs: ContigSequencesDirFmt,
     alignment_maps: BAMDirFmt,
-    taxonomy: pd.DataFrame | None,
-    multi_split: bool,
-    common_args: list,
-) -> (MultiFASTADirectoryFormat, dict):
-    sample_set, _ = _align_samples_before_binning(
-        contigs, alignment_maps, "single-sample"
-    )
-    _assert_reference_integrity(sample_set, "contigs", "map")
-
-    binner = "default"
-    if taxonomy is not None:
-        binner = "taxvamb"
-        _assert_contigs(taxonomy, sample_set, "contigs")
-
-    bins = MultiFASTADirectoryFormat()
-    for samp, props in sample_set.items():
-        _process_sample(
-            samp, props, binner, multi_split, common_args, str(bins), taxonomy
-        )
-
-    if not glob.glob(os.path.join(str(bins), "*/*.fa")):
-        raise ValueError(
-            "No MAGs were formed during binning, please check your inputs."
-        )
-
-    contig_map = _generate_contig_map(bins)
-
-    return bins, contig_map
-
-
-def bin_contigs_vamb(
-    contigs: ContigSequencesDirFmt,
-    alignment_maps: BAMDirFmt,
+    binning_workflow: str,
     taxid_map: dict = None,
     taxonomy: pd.DataFrame = None,
-    # multi_split: bool = False,
     min_contig_len: int = 2000,
     minfasta: int = 100000,
     no_predictor: bool = False,
     threads: int = 8,
     seed: int | None = None,
 ) -> (MultiFASTADirectoryFormat, dict):
-    multi_split = False  # Placeholder until multi split is supported
+    sample_set, separator = _align_samples_before_binning(
+        contigs, alignment_maps, binning_workflow
+    )
+    _assert_reference_integrity(sample_set, "contigs", "map")
 
     if taxid_map is not None and taxonomy is None:
         raise ValueError(
@@ -312,12 +287,14 @@ def bin_contigs_vamb(
         )
 
     ignore_args = [
-        "contigs",
         "alignment_maps",
+        "binning_workflow",
+        "contigs",
+        "ignore_args",
+        "sample_set",
+        "separator",
         "taxid_map",
         "taxonomy",
-        "multi_split",
-        "ignore_args",
     ]
     if (taxid_map is None) and (taxonomy is None):
         ignore_args.append("no_predictor")
@@ -331,10 +308,55 @@ def bin_contigs_vamb(
     if (taxid_map is not None) and (taxonomy is not None):
         taxonomy = _convert_taxonomy(taxid_map=taxid_map, taxonomy=taxonomy)
 
-    return _bin_contigs_vamb(
+    binner = "default"
+    if taxonomy is not None:
+        binner = "taxvamb"
+        _assert_contigs(taxonomy, sample_set, "contigs")
+
+    bins = MultiFASTADirectoryFormat()
+    for samp, props in sample_set.items():
+        _process_sample(
+            samp, props, binner, separator, common_args, str(bins), taxonomy
+        )
+
+    if not glob.glob(os.path.join(str(bins), "*/*.fa")):
+        raise ValueError(
+            "No MAGs were formed during binning, please check your inputs."
+        )
+
+    contig_map = _generate_contig_map(bins)
+
+    return bins, contig_map
+
+
+def bin_contigs_vamb(
+    ctx,
+    contigs,
+    alignment_maps,
+    taxid_map=None,
+    taxonomy=None,
+    min_contig_len=2000,
+    minfasta=100000,
+    no_predictor=False,
+    threads=8,
+    seed=None,
+):
+    kwargs = {
+        key: value
+        for key, value in locals().items()
+        if key not in {"ctx", "contigs", "alignment_maps", "taxid_map", "taxonomy"}
+    }
+
+    binning_workflow = _get_binning_workflow(contigs, alignment_maps)
+    bin_contigs = ctx.get_action("mag", "_bin_contigs_vamb")
+
+    mags, contig_map = bin_contigs(
         contigs=contigs,
         alignment_maps=alignment_maps,
+        taxid_map=taxid_map,
         taxonomy=taxonomy,
-        multi_split=multi_split,
-        common_args=common_args,
+        binning_workflow=binning_workflow,
+        **kwargs,
     )
+
+    return mags, contig_map

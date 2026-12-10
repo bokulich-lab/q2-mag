@@ -6,6 +6,6 @@
 # The full license is in the file LICENSE, distributed with this software.
 # ----------------------------------------------------------------------------
 
-from .vamb import bin_contigs_vamb
+from .vamb import bin_contigs_vamb, _bin_contigs_vamb
 
-__all__ = ["bin_contigs_vamb"]
+__all__ = ["bin_contigs_vamb", "_bin_contigs_vamb"]

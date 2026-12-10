@@ -543,56 +543,56 @@ plugin.methods.register_function(
     citations=[],
 )
 
+vamb_inputs = {
+    "contigs": T_contigs_in,
+    "alignment_maps": SampleData[AlignmentMap % Properties("sorted")],
+    "taxid_map": FeatureMap[TaxonomyToContigs],
+    "taxonomy": FeatureData[Taxonomy],
+}
+vamb_input_descriptions = {
+    "contigs": "Input contigs to use.",
+    "alignment_maps": "Reads-to-contig alignment maps to use.",
+    "taxid_map": "Mapping between contig IDs and assigned taxonomy IDs.",
+    "taxonomy": "Mapping between taxonomic IDs and full taxonomy strings.",
+}
+vamb_params = {
+    "min_contig_len": Int % Range(1, None),
+    "minfasta": Int % Range(1, None),
+    "no_predictor": Bool,
+    "threads": Int % Range(1, None),
+    "seed": Int % Range(0, None),
+}
+vamb_param_descriptions = {
+    "min_contig_len": "Ignore contigs shorter than this value (bp).",
+    "minfasta": (
+        "Output all bins with a total size (sum of contig lengths) greater than "
+        "or equal to this number."
+    ),
+    "no_predictor": (
+        "Do not refine input taxonomy with Taxometer. Ignored when no taxonomic "
+        "information is provided."
+    ),
+    "threads": "Number of threads to use.",
+    "seed": (
+        "Integer seed for the random number generation. Note: Does not guarantee "
+        "100% reproducible results due to PyTorch non-determinism."
+    ),
+}
+
 plugin.methods.register_function(
-    function=q2_mag.vamb.bin_contigs_vamb,
-    inputs={
-        "contigs": SampleData[Contigs],
-        "alignment_maps": SampleData[AlignmentMap % Properties("sorted")],
-        "taxid_map": FeatureMap[TaxonomyToContigs],
-        "taxonomy": FeatureData[Taxonomy],
-    },
+    function=q2_mag.vamb._bin_contigs_vamb,
+    inputs=vamb_inputs,
     parameters={
-        # "multi_split": Bool,
-        "min_contig_len": Int % Range(1, None),
-        "minfasta": Int % Range(1, None),
-        "threads": Int % Range(1, None),
-        "seed": Int % Range(0, None),
-        "no_predictor": Bool,
+        "binning_workflow": Str
+        % Choices("single-sample", "multi-sample", "co-assembly"),
+        **vamb_params,
     },
     outputs=[
-        ("mags", SampleData[MAGs]),
+        ("mags", T_mags_out),
         ("contig_map", FeatureMap[MAGtoContigs]),
     ],
-    input_descriptions={
-        "contigs": "Input contigs to use.",
-        "alignment_maps": "Reads-to-contig alignment maps to use.",
-        "taxid_map": "Mapping between contig IDs and assigned taxonomy IDs.",
-        "taxonomy": "Mapping between taxonomic IDs and full taxonomy strings.",
-    },
-    parameter_descriptions={
-        # "multi_split": (
-        #     "When set, contigs from multiple samples are pooled together and "
-        #     "analyzed jointly before binning. After binning, the bins are split "
-        #     "back into sample-specific bins. This may improve genome recovery, "
-        #     "but requires more computational resources. One binning study suggests "
-        #     "that the benefits of multi-sample binning declines when using >20 "
-        #     "samples or <10 samples (Kim et al., 2026)."
-        # ),
-        "min_contig_len": "Ignore contigs shorter than this value (bp).",
-        "minfasta": (
-            "Output all bins with a total size (sum of contig lengths) greater than "
-            "or equal to this number."
-        ),
-        "no_predictor": (
-            "Do not refine input taxonomy with Taxometer. Ignored when no taxonomic "
-            "information is provided."
-        ),
-        "threads": "Number of threads to use.",
-        "seed": (
-            "Integer seed for the random number generation. Note: Does not guarantee "
-            "100% reproducible results due to PyTorch non-determinism."
-        ),
-    },
+    input_descriptions=vamb_input_descriptions,
+    parameter_descriptions=vamb_param_descriptions,
     output_descriptions={
         "mags": "The resulting MAGs.",
         "contig_map": (
@@ -614,6 +614,36 @@ plugin.methods.register_function(
     ],
 )
 
+plugin.pipelines.register_function(
+    function=q2_mag.vamb.bin_contigs_vamb,
+    inputs=vamb_inputs,
+    parameters=vamb_params,
+    outputs=[
+        ("mags", T_mags_out),
+        ("contig_map", FeatureMap[MAGtoContigs]),
+    ],
+    input_descriptions=vamb_input_descriptions,
+    parameter_descriptions=vamb_param_descriptions,
+    output_descriptions={
+        "mags": "The resulting MAGs.",
+        "contig_map": (
+            "Mapping of MAG identifiers to the contig identifiers contained in each "
+            "MAG."
+        ),
+    },
+    name="Bin contigs into MAGs using VAMB or TaxVAMB.",
+    description=(
+        "This method uses VAMB to bin the provided contigs into MAGs. "
+        "TaxVAMB is run if taxonomic information (`--i-taxid-map` and "
+        "`--i-taxonomy) is provided, otherwise the default VAMB is used. "
+        "Reference hash checking between composition and abundance inputs "
+        "is always performed (i.e., --norefcheck is never set)."
+    ),
+    citations=[
+        citations["nissen2021improved"],
+        citations["kutuzova2026improving"],
+    ],
+)
 
 semibin2_params = {
     # "mode": Str % Choices("single", "multi"),
