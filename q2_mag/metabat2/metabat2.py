@@ -22,6 +22,7 @@ import skbio
 
 from q2_mag.utils import (
     _align_samples_before_binning,
+    _get_binning_workflow,
     _process_common_input_params,
     run_command,
 )
@@ -100,10 +101,36 @@ def _generate_contig_map(bins: MultiFASTADirectoryFormat) -> dict:
 
 
 def _bin_contigs_metabat(
-    contigs: ContigSequencesDirFmt, alignment_maps: BAMDirFmt, common_args: list
+    contigs: ContigSequencesDirFmt,
+    alignment_maps: BAMDirFmt,
+    binning_workflow: str,
+    min_contig: int = None,
+    max_p: int = None,
+    min_s: int = None,
+    max_edges: int = None,
+    p_tnf: int = None,
+    no_add: bool = None,
+    min_cv: int = None,
+    min_cv_sum: int = None,
+    min_cls_size: int = 100000,
+    num_threads: int = None,
+    seed: int = None,
+    debug: bool = None,
+    verbose: bool = None,
 ) -> (MultiFASTADirectoryFormat, dict, ContigSequencesDirFmt):
-    sample_set, _ = _align_samples_before_binning(
-        contigs, alignment_maps, "single-sample"
+    kwargs = {
+        k: v
+        for k, v in locals().items()
+        if k not in ["contigs", "alignment_maps", "binning_workflow"]
+    }
+
+    sample_set, separator = _align_samples_before_binning(
+        contigs, alignment_maps, binning_workflow
+    )
+
+    common_args = _process_common_input_params(
+        processing_func=_process_metabat2_arg,
+        params=kwargs,
     )
 
     bins = MultiFASTADirectoryFormat()
@@ -122,30 +149,37 @@ def _bin_contigs_metabat(
 
 
 def bin_contigs_metabat(
-    contigs: ContigSequencesDirFmt,
-    alignment_maps: BAMDirFmt,
-    min_contig: int = None,
-    max_p: int = None,
-    min_s: int = None,
-    max_edges: int = None,
-    p_tnf: int = None,
-    no_add: bool = None,
-    min_cv: int = None,
-    min_cv_sum: int = None,
-    min_cls_size: int = 100000,
-    num_threads: int = None,
-    seed: int = None,
-    debug: bool = None,
-    verbose: bool = None,
-) -> (MultiFASTADirectoryFormat, dict, ContigSequencesDirFmt):
-
+    ctx,
+    contigs,
+    alignment_maps,
+    min_contig=None,
+    max_p=None,
+    min_s=None,
+    max_edges=None,
+    p_tnf=None,
+    no_add=None,
+    min_cv=None,
+    min_cv_sum=None,
+    min_cls_size=100000,
+    num_threads=None,
+    seed=None,
+    debug=None,
+    verbose=None,
+):
     kwargs = {
-        k: v for k, v in locals().items() if k not in ["contigs", "alignment_maps"]
+        k: v
+        for k, v in locals().items()
+        if k not in ["ctx", "contigs", "alignment_maps"]
     }
-    common_args = _process_common_input_params(
-        processing_func=_process_metabat2_arg, params=kwargs
+
+    binning_workflow = _get_binning_workflow(contigs, alignment_maps)
+    bin_contigs = ctx.get_action("mag", "_bin_contigs_metabat")
+
+    mags, contig_map, unbinned_contigs = bin_contigs(
+        contigs,
+        alignment_maps,
+        binning_workflow,
+        **kwargs,
     )
 
-    return _bin_contigs_metabat(
-        contigs=contigs, alignment_maps=alignment_maps, common_args=common_args
-    )
+    return mags, contig_map, unbinned_contigs

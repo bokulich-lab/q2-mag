@@ -6,6 +6,6 @@
 # The full license is in the file LICENSE, distributed with this software.
 # ----------------------------------------------------------------------------
 
-from .metabat2 import bin_contigs_metabat
+from .metabat2 import bin_contigs_metabat, _bin_contigs_metabat
 
-__all__ = ["bin_contigs_metabat"]
+__all__ = ["bin_contigs_metabat", "_bin_contigs_metabat"]
