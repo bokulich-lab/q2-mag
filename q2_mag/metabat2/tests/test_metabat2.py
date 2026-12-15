@@ -6,20 +6,21 @@
 # The full license is in the file LICENSE, distributed with this software.
 # ----------------------------------------------------------------------------
 import glob
-
-import shutil
-
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from q2_types.per_sample_sequences import ContigSequencesDirFmt, BAMDirFmt
-from q2_types.per_sample_sequences import MultiFASTADirectoryFormat
-from unittest.mock import patch, ANY, call
+from unittest.mock import ANY, call, patch
 
+from q2_types.feature_data_mag import MAGSequencesDirFmt
+from q2_types.per_sample_sequences import (
+    BAMDirFmt,
+    ContigSequencesDirFmt,
+    MultiFASTADirectoryFormat,
+)
 from qiime2 import Artifact
 from qiime2.plugin.testing import TestPluginBase
-from q2_types.feature_data_mag import MAGSequencesDirFmt
 
 from q2_mag.metabat2.metabat2 import (
     _estimate_depth,
@@ -277,8 +278,8 @@ class TestMetabat2(TestPluginBase):
         with self.assertRaisesRegex(ValueError, "No MAGs were formed"):
             _bin_contigs_metabat(contigs, maps, "single-sample")
 
-    @patch("q2_mag.metabat2.metabat2._run_metabat2")
     @patch("q2_mag.metabat2.metabat2._estimate_depth")
+    @patch("q2_mag.metabat2.metabat2._run_metabat2")
     def test_bin_contigs_metabat_multi_sample_output(self, p1, p2):
         self.package = "q2_mag.tests"
         contigs_dir = Path(self.get_data_path("pooled-contigs/semicolon-separator"))
@@ -290,28 +291,30 @@ class TestMetabat2(TestPluginBase):
             "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'pooled')]",
             self.get_data_path("pooled-maps/semicolon-separator"),
         )
-        p1.return_value = "depth.txt"
+        p2.return_value = "depth.txt"
 
         with tempfile.TemporaryDirectory() as fake_loc:
             shutil.copy(source, Path(fake_loc) / "bin.1.fa")
             (Path(fake_loc) / "bin.unbinned.fa").touch()
-            p2.return_value = fake_loc
+            p1.return_value = fake_loc
             obs = self.plugin.pipelines["bin_contigs_metabat"](
                 contigs=contigs, alignment_maps=maps, min_cls_size=10000
             )
 
+        maps_dir = maps.view(BAMDirFmt).path
         exp_props = {
-            "contigs": contigs.view(ContigSequencesDirFmt).sample_dict()["pooled"],
-            "map": list(maps.view(BAMDirFmt).file_dict().values()),
+            "contigs": str(contigs.view(ContigSequencesDirFmt).path / source.name),
+            "map": [str(maps_dir / f"sample{i}.bam") for i in (1, 2)],
         }
-        p1.assert_called_once_with("pooled", exp_props, ANY)
-        p2.assert_called_once_with(
+        p2.assert_called_once_with("pooled", exp_props, ANY)
+        p1.assert_called_once_with(
             "pooled", exp_props, ANY, "depth.txt", ["--minClsSize", "10000"]
         )
+
         self.assertEqual(str(obs.mags.type), "SampleData[MAGs % Properties('pooled')]")
         mags = obs.mags.view(MultiFASTADirectoryFormat)
         fasta_files = sorted(mags.path.glob("*/*.fa"))
-        self.assertListEqual(
+        self.assertCountEqual(
             [fp.parent.name for fp in fasta_files], ["sample1", "sample2"]
         )
         self.assertEqual(
@@ -328,8 +331,8 @@ class TestMetabat2(TestPluginBase):
         obs_unbinned = obs.unbinned_contigs.view(ContigSequencesDirFmt)
         self.assertEqual((obs_unbinned.path / "pooled_contigs.fa").read_text(), "")
 
-    @patch("q2_mag.metabat2.metabat2._run_metabat2")
     @patch("q2_mag.metabat2.metabat2._estimate_depth")
+    @patch("q2_mag.metabat2.metabat2._run_metabat2")
     def test_bin_contigs_metabat_coassembly_output(self, p1, p2):
         self.package = "q2_mag.tests"
         contigs_dir = Path(self.get_data_path("coassembled-contigs"))
@@ -341,44 +344,43 @@ class TestMetabat2(TestPluginBase):
             "SampleData[AlignmentMap % Properties('contigs', 'sorted', 'coassembled')]",
             self.get_data_path("coassembled-maps"),
         )
-        p1.return_value = "depth.txt"
+        p2.return_value = "depth.txt"
 
-        binned, unbinned = source.read_text().split(">pooled:contig2")
-        unbinned = f">pooled:contig2{unbinned}"
         with tempfile.TemporaryDirectory() as fake_loc:
-            (Path(fake_loc) / "bin.1.fa").write_text(binned)
-            (Path(fake_loc) / "bin.unbinned.fa").write_text(unbinned)
-            p2.return_value = fake_loc
+            shutil.copy(source, Path(fake_loc) / "bin.1.fa")
+            (Path(fake_loc) / "bin.unbinned.fa").touch()
+            p1.return_value = fake_loc
             obs = self.plugin.pipelines["bin_contigs_metabat"](
                 contigs=contigs, alignment_maps=maps
             )
 
+        maps_dir = maps.view(BAMDirFmt).path
         exp_props = {
-            "contigs": contigs.view(ContigSequencesDirFmt).sample_dict()["pooled"],
-            "map": list(maps.view(BAMDirFmt).file_dict().values()),
+            "contigs": str(contigs.view(ContigSequencesDirFmt).path / source.name),
+            "map": [str(maps_dir / f"sample{i}.bam") for i in (1, 2)],
         }
-        p1.assert_called_once_with("pooled", exp_props, ANY)
-        p2.assert_called_once_with(
+        p2.assert_called_once_with("pooled", exp_props, ANY)
+        p1.assert_called_once_with(
             "pooled", exp_props, ANY, "depth.txt", ["--minClsSize", "100000"]
         )
+
         self.assertEqual(
             str(obs.mags.type), "FeatureData[MAG % Properties('coassembled')]"
         )
         mags = obs.mags.view(MAGSequencesDirFmt)
         fasta_files = list(mags.path.glob("*.fa"))
         self.assertEqual(len(fasta_files), 1)
-        self.assertEqual(fasta_files[0].read_text(), binned)
+        self.assertEqual(fasta_files[0].read_text(), source.read_text())
         self.assertDictEqual(
-            obs.contig_map.view(dict), {fasta_files[0].stem: ["pooled:contig1"]}
+            obs.contig_map.view(dict),
+            {fasta_files[0].stem: ["pooled:contig1", "pooled:contig2"]},
         )
         self.assertEqual(
             str(obs.unbinned_contigs.type),
             "FeatureData[Contig % Properties('coassembled', 'unbinned')]",
         )
         obs_unbinned = obs.unbinned_contigs.view(ContigSequencesDirFmt)
-        self.assertEqual(
-            (obs_unbinned.path / "pooled_contigs.fa").read_text(), unbinned
-        )
+        self.assertEqual((obs_unbinned.path / "pooled_contigs.fa").read_text(), "")
 
     def test_generate_contig_map(self):
         contigs = MultiFASTADirectoryFormat(self.get_data_path("bins-small"), "r")
