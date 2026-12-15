@@ -22,6 +22,7 @@ import skbio
 
 from q2_mag.utils import (
     _align_samples_before_binning,
+    _get_binning_workflow,
     _process_common_input_params,
     run_command,
 )
@@ -61,7 +62,46 @@ def _run_metabat2(samp_name, samp_props, loc, depth_fp, common_args):
     return bins_dp
 
 
-def _process_sample(samp_name, samp_props, common_args, result_loc, unbinned_loc):
+def _write_split_bins(
+    bin_fp: str,
+    separator: str,
+    result_loc: str,
+) -> None:
+    """Writes a separate FASTA file for each sample found in the provided bin.
+
+    Uses the sample ID in each contig's FASTA header to group the contigs. Write each
+    group to ``<result_loc>/<sample_id>/<uuid>.fa`` and preserve the original contig
+    IDs.
+
+    Args:
+        bin_fp: Path to the FASTA file containing the contigs in one bin.
+        separator: Character separating the sample ID and contig ID in each header.
+        result_loc: Root directory for the sample-specific bin files.
+
+    Returns:
+        None. The split bins are written to disk.
+    """
+    records_by_sample = {}
+    for record in skbio.read(bin_fp, format="fasta", verify=False):
+        sample_id = record.metadata["id"].split(separator, 1)[0]
+        records_by_sample.setdefault(sample_id, []).append(record)
+
+    for sample_id, records in records_by_sample.items():
+        dest_dir = os.path.join(str(result_loc), sample_id)
+        os.makedirs(dest_dir, exist_ok=True)
+        new_bin = os.path.join(dest_dir, f"{uuid4()}.fa")
+        skbio.write((record for record in records), format="fasta", into=new_bin)
+
+
+def _process_sample(
+    samp_name,
+    samp_props,
+    binning_workflow,
+    separator,
+    common_args,
+    result_loc,
+    unbinned_loc,
+):
     with tempfile.TemporaryDirectory() as tmp:
         # calculate depth
         depth_fp = _estimate_depth(samp_name, samp_props, tmp)
@@ -75,8 +115,12 @@ def _process_sample(samp_name, samp_props, common_args, result_loc, unbinned_loc
 
         # rename using UUID v4
         bin_dest_dir = os.path.join(str(result_loc), samp_name)
-        os.makedirs(bin_dest_dir, exist_ok=True)
         for old_bin in all_bins:
+            if binning_workflow == "multi-sample":
+                _write_split_bins(old_bin, separator, result_loc)
+                continue
+
+            os.makedirs(bin_dest_dir, exist_ok=True)
             new_bin = os.path.join(bin_dest_dir, f"{uuid4()}.fa")
             shutil.move(old_bin, new_bin)
 
@@ -100,30 +144,9 @@ def _generate_contig_map(bins: MultiFASTADirectoryFormat) -> dict:
 
 
 def _bin_contigs_metabat(
-    contigs: ContigSequencesDirFmt, alignment_maps: BAMDirFmt, common_args: list
-) -> (MultiFASTADirectoryFormat, dict, ContigSequencesDirFmt):
-    sample_set, _ = _align_samples_before_binning(
-        contigs, alignment_maps, "single-sample"
-    )
-
-    bins = MultiFASTADirectoryFormat()
-    unbinned = ContigSequencesDirFmt()
-    for samp, props in sample_set.items():
-        _process_sample(samp, props, common_args, str(bins), str(unbinned))
-
-    if not glob.glob(os.path.join(str(bins), "*/*.fa")):
-        raise ValueError(
-            "No MAGs were formed during binning, please check your inputs."
-        )
-
-    contig_map = _generate_contig_map(bins)
-
-    return bins, contig_map, unbinned
-
-
-def bin_contigs_metabat(
     contigs: ContigSequencesDirFmt,
     alignment_maps: BAMDirFmt,
+    binning_workflow: str,
     min_contig: int = None,
     max_p: int = None,
     min_s: int = None,
@@ -138,14 +161,76 @@ def bin_contigs_metabat(
     debug: bool = None,
     verbose: bool = None,
 ) -> (MultiFASTADirectoryFormat, dict, ContigSequencesDirFmt):
-
     kwargs = {
-        k: v for k, v in locals().items() if k not in ["contigs", "alignment_maps"]
+        k: v
+        for k, v in locals().items()
+        if k not in ["contigs", "alignment_maps", "binning_workflow"]
     }
-    common_args = _process_common_input_params(
-        processing_func=_process_metabat2_arg, params=kwargs
+
+    sample_set, separator = _align_samples_before_binning(
+        contigs, alignment_maps, binning_workflow
     )
 
-    return _bin_contigs_metabat(
-        contigs=contigs, alignment_maps=alignment_maps, common_args=common_args
+    common_args = _process_common_input_params(
+        processing_func=_process_metabat2_arg,
+        params=kwargs,
     )
+
+    bins = MultiFASTADirectoryFormat()
+    unbinned = ContigSequencesDirFmt()
+    for samp, props in sample_set.items():
+        _process_sample(
+            samp,
+            props,
+            binning_workflow,
+            separator,
+            common_args,
+            str(bins),
+            str(unbinned),
+        )
+
+    if not glob.glob(os.path.join(str(bins), "*/*.fa")):
+        raise ValueError(
+            "No MAGs were formed during binning, please check your inputs."
+        )
+
+    contig_map = _generate_contig_map(bins)
+
+    return bins, contig_map, unbinned
+
+
+def bin_contigs_metabat(
+    ctx,
+    contigs,
+    alignment_maps,
+    min_contig=None,
+    max_p=None,
+    min_s=None,
+    max_edges=None,
+    p_tnf=None,
+    no_add=None,
+    min_cv=None,
+    min_cv_sum=None,
+    min_cls_size=100000,
+    num_threads=None,
+    seed=None,
+    debug=None,
+    verbose=None,
+):
+    kwargs = {
+        k: v
+        for k, v in locals().items()
+        if k not in ["ctx", "contigs", "alignment_maps"]
+    }
+
+    binning_workflow = _get_binning_workflow(contigs, alignment_maps)
+    bin_contigs = ctx.get_action("mag", "_bin_contigs_metabat")
+
+    mags, contig_map, unbinned_contigs = bin_contigs(
+        contigs,
+        alignment_maps,
+        binning_workflow,
+        **kwargs,
+    )
+
+    return mags, contig_map, unbinned_contigs

@@ -50,4 +50,4 @@ def bin_contigs_semibin2_example(use):
 
     mags.assert_output_type("SampleData[MAGs]")
     contig_map.assert_output_type("FeatureMap[MAGtoContigs]")
-    unbinned_contigs.assert_output_type("SampleData[Contigs]")
+    unbinned_contigs.assert_output_type("SampleData[Contigs % Properties('unbinned')]")
