@@ -62,6 +62,37 @@ def _run_metabat2(samp_name, samp_props, loc, depth_fp, common_args):
     return bins_dp
 
 
+def _write_split_bins(
+    bin_fp: str,
+    separator: str,
+    result_loc: str,
+) -> None:
+    """Writes a separate FASTA file for each sample found in the provided bin.
+
+    Uses the sample ID in each contig's FASTA header to group the contigs. Write each
+    group to ``<result_loc>/<sample_id>/<uuid>.fa`` and preserve the original contig
+    IDs.
+
+    Args:
+        bin_fp: Path to the FASTA file containing the contigs in one bin.
+        separator: Character separating the sample ID and contig ID in each header.
+        result_loc: Root directory for the sample-specific bin files.
+
+    Returns:
+        None. The split bins are written to disk.
+    """
+    records_by_sample = {}
+    for record in skbio.read(bin_fp, format="fasta", verify=False):
+        sample_id = record.metadata["id"].split(separator, 1)[0]
+        records_by_sample.setdefault(sample_id, []).append(record)
+
+    for sample_id, records in records_by_sample.items():
+        dest_dir = os.path.join(str(result_loc), sample_id)
+        os.makedirs(dest_dir, exist_ok=True)
+        new_bin = os.path.join(dest_dir, f"{uuid4()}.fa")
+        skbio.write((record for record in records), format="fasta", into=new_bin)
+
+
 def _process_sample(
     samp_name,
     samp_props,
@@ -86,18 +117,7 @@ def _process_sample(
         bin_dest_dir = os.path.join(str(result_loc), samp_name)
         for old_bin in all_bins:
             if binning_workflow == "multi-sample":
-                records_by_sample = {}
-                for record in skbio.read(old_bin, format="fasta", verify=False):
-                    sample_id = record.metadata["id"].split(separator, 1)[0]
-                    records_by_sample.setdefault(sample_id, []).append(record)
-
-                for sample_id, records in records_by_sample.items():
-                    dest_dir = os.path.join(str(result_loc), sample_id)
-                    os.makedirs(dest_dir, exist_ok=True)
-                    new_bin = os.path.join(dest_dir, f"{uuid4()}.fa")
-                    skbio.write(
-                        (record for record in records), format="fasta", into=new_bin
-                    )
+                _write_split_bins(old_bin, separator, result_loc)
                 continue
 
             os.makedirs(bin_dest_dir, exist_ok=True)
