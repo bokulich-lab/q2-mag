@@ -62,7 +62,15 @@ def _run_metabat2(samp_name, samp_props, loc, depth_fp, common_args):
     return bins_dp
 
 
-def _process_sample(samp_name, samp_props, common_args, result_loc, unbinned_loc):
+def _process_sample(
+    samp_name,
+    samp_props,
+    binning_workflow,
+    separator,
+    common_args,
+    result_loc,
+    unbinned_loc,
+):
     with tempfile.TemporaryDirectory() as tmp:
         # calculate depth
         depth_fp = _estimate_depth(samp_name, samp_props, tmp)
@@ -76,8 +84,23 @@ def _process_sample(samp_name, samp_props, common_args, result_loc, unbinned_loc
 
         # rename using UUID v4
         bin_dest_dir = os.path.join(str(result_loc), samp_name)
-        os.makedirs(bin_dest_dir, exist_ok=True)
         for old_bin in all_bins:
+            if binning_workflow == "multi-sample":
+                records_by_sample = {}
+                for record in skbio.read(old_bin, format="fasta", verify=False):
+                    sample_id = record.metadata["id"].split(separator, 1)[0]
+                    records_by_sample.setdefault(sample_id, []).append(record)
+
+                for sample_id, records in records_by_sample.items():
+                    dest_dir = os.path.join(str(result_loc), sample_id)
+                    os.makedirs(dest_dir, exist_ok=True)
+                    new_bin = os.path.join(dest_dir, f"{uuid4()}.fa")
+                    skbio.write(
+                        (record for record in records), format="fasta", into=new_bin
+                    )
+                continue
+
+            os.makedirs(bin_dest_dir, exist_ok=True)
             new_bin = os.path.join(bin_dest_dir, f"{uuid4()}.fa")
             shutil.move(old_bin, new_bin)
 
@@ -136,7 +159,15 @@ def _bin_contigs_metabat(
     bins = MultiFASTADirectoryFormat()
     unbinned = ContigSequencesDirFmt()
     for samp, props in sample_set.items():
-        _process_sample(samp, props, common_args, str(bins), str(unbinned))
+        _process_sample(
+            samp,
+            props,
+            binning_workflow,
+            separator,
+            common_args,
+            str(bins),
+            str(unbinned),
+        )
 
     if not glob.glob(os.path.join(str(bins), "*/*.fa")):
         raise ValueError(
