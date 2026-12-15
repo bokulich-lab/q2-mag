@@ -136,7 +136,15 @@ class TestMetabat2(TestPluginBase):
                 os.path.join(fake_temp_dir, "bins", "samp1", "bin.unbinned.fa"),
             )
 
-            _process_sample("samp1", fake_props, fake_args, fake_loc, fake_unbinned)
+            _process_sample(
+                "samp1",
+                fake_props,
+                "single-sample",
+                "",
+                fake_args,
+                fake_loc,
+                fake_unbinned,
+            )
 
             # find the newly formed bins
             obs_bins = set(
@@ -177,7 +185,7 @@ class TestMetabat2(TestPluginBase):
         contigs = ContigSequencesDirFmt(input_contigs, mode="r")
         maps = BAMDirFmt(input_maps, mode="r")
 
-        args = ["--verbose", "--minContig", "1500", "--minClsSize", "10000"]
+        exp_args = ["--minContig", "1500", "--minClsSize", "10000", "--verbose"]
 
         mock_bins = MultiFASTADirectoryFormat(self.get_data_path("bins"), "r")
         p2.return_value = mock_bins
@@ -187,7 +195,14 @@ class TestMetabat2(TestPluginBase):
         )
         p3.return_value = mock_unbinned
 
-        obs_bins, obs_map, obs_unbinned = _bin_contigs_metabat(contigs, maps, args)
+        obs_bins, obs_map, obs_unbinned = _bin_contigs_metabat(
+            contigs,
+            maps,
+            "single-sample",
+            min_contig=1500,
+            min_cls_size=10000,
+            verbose=True,
+        )
 
         self.assertIsInstance(obs_bins, MultiFASTADirectoryFormat)
         p1.assert_has_calls(
@@ -198,7 +213,9 @@ class TestMetabat2(TestPluginBase):
                         "contigs": self.get_data_path("/contigs/samp1_contigs.fa"),
                         "map": [self.get_data_path("/maps/samp1_alignment.bam")],
                     },
-                    args,
+                    "single-sample",
+                    "",
+                    exp_args,
                     str(mock_bins),
                     str(mock_unbinned),
                 ),
@@ -208,7 +225,9 @@ class TestMetabat2(TestPluginBase):
                         "contigs": self.get_data_path("/contigs/samp2_contigs.fa"),
                         "map": [self.get_data_path("/maps/samp2_alignment.bam")],
                     },
-                    args,
+                    "single-sample",
+                    "",
+                    exp_args,
                     str(mock_bins),
                     str(mock_unbinned),
                 ),
@@ -249,13 +268,11 @@ class TestMetabat2(TestPluginBase):
         contigs = ContigSequencesDirFmt(input_contigs, mode="r")
         maps = BAMDirFmt(input_maps, mode="r")
 
-        args = ["--verbose", "--minContig", "1500", "--minClsSize", "10000"]
-
         mock_bins = MultiFASTADirectoryFormat()
         p2.return_value = mock_bins
 
         with self.assertRaisesRegex(ValueError, "No MAGs were formed"):
-            _bin_contigs_metabat(contigs, maps, args)
+            _bin_contigs_metabat(contigs, maps, "single-sample")
 
     def test_generate_contig_map(self):
         contigs = MultiFASTADirectoryFormat(self.get_data_path("bins-small"), "r")
