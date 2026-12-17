@@ -12,7 +12,7 @@ import tempfile
 import pandas as pd
 import unittest
 from pathlib import Path
-from unittest.mock import ANY, call, patch, sentinel
+from unittest.mock import ANY, MagicMock, call, patch, sentinel
 
 from q2_types.per_sample_sequences import (
     BAMDirFmt,
@@ -471,8 +471,14 @@ class TestVAMB(TestPluginBase):
             self.get_data_path("taxid-to-full-string-maps/taxonomy.tsv"),
         )
 
-        p1.return_value = p2
-        p2.return_value = ("bins", {"contigA": "bin1"})
+        contig_map = MagicMock()
+        contig_map.view.return_value = {
+            "mag1": ["contigB", "contigA"],
+            "mag2": ["contigC"],
+        }
+        p3 = MagicMock(return_value=("unbinned_contigs",))
+        p1.side_effect = [p2, p3]
+        p2.return_value = ("bins", contig_map)
 
         obs_bins = bin_contigs_vamb(
             ctx=Context(),
@@ -486,7 +492,9 @@ class TestVAMB(TestPluginBase):
             seed=12345,
         )
 
-        p1.assert_called_once_with("mag", "_bin_contigs_vamb")
+        p1.assert_has_calls(
+            [call("mag", "_bin_contigs_vamb"), call("assembly", "filter_contigs")]
+        )
         p2.assert_called_once_with(
             contigs=contigs,
             alignment_maps=maps,
@@ -499,7 +507,13 @@ class TestVAMB(TestPluginBase):
             threads=2,
             seed=12345,
         )
-        self.assertTupleEqual(p2.return_value, obs_bins)
+        p3.assert_called_once_with(
+            contigs,
+            on="contig",
+            ids=["contigA", "contigB", "contigC"],
+            exclude_ids=True,
+        )
+        self.assertTupleEqual(("bins", contig_map, "unbinned_contigs"), obs_bins)
 
     def test_bin_contigs_vamb_taxid_map_without_taxonomy(self):
         contigs = ContigSequencesDirFmt(self.get_data_path("contigs"), mode="r")

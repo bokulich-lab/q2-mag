@@ -621,6 +621,7 @@ plugin.pipelines.register_function(
     outputs=[
         ("mags", T_mags_out),
         ("contig_map", FeatureMap[MAGtoContigs]),
+        ("unbinned_contigs", T_unbinned_out),
     ],
     input_descriptions=vamb_input_descriptions,
     parameter_descriptions=vamb_param_descriptions,
@@ -630,6 +631,7 @@ plugin.pipelines.register_function(
             "Mapping of MAG identifiers to the contig identifiers contained in each "
             "MAG."
         ),
+        "unbinned_contigs": "Contigs not assigned to any MAG.",
     },
     name="Bin contigs into MAGs using VAMB or TaxVAMB.",
     description=(

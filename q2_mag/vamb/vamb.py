@@ -359,4 +359,13 @@ def bin_contigs_vamb(
         **kwargs,
     )
 
-    return mags, contig_map
+    binned_ids = {
+        contig for contig_ids in contig_map.view(dict).values() for contig in contig_ids
+    }
+
+    filter_contigs = ctx.get_action("assembly", "filter_contigs")
+    (unbinned_contigs,) = filter_contigs(
+        contigs, on="contig", ids=sorted(binned_ids), exclude_ids=True
+    )
+
+    return mags, contig_map, unbinned_contigs
